@@ -63,13 +63,13 @@ from typing import Callable, Deque, Dict, List, Optional, Tuple
 import numpy as np
 from scipy.optimize import curve_fit
 
-from PyQt6.QtCore import QSettings, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSettings, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDial,
     QDialog, QDoubleSpinBox, QFileDialog, QGraphicsRectItem, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QProgressBar, QPushButton, QSpinBox, QStackedWidget, QStatusBar,
+    QProgressBar, QProgressDialog, QPushButton, QSpinBox, QStackedWidget, QStatusBar,
     QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 import pyqtgraph as pg
@@ -80,6 +80,7 @@ from astropy.io import fits
 # 3. CONSTANTES & CONFIGURATION
 # ─────────────────────────────────────────────
 from spectrobox_core import *
+import mise_a_jour
 
 class CalibrationWidget(QWidget):
     """Calibration pixel → longueur d'onde par fit linéaire.
@@ -397,6 +398,39 @@ class AstroModeSelectorDialog(QDialog):
         self.selected_mode = mode
         self.accept()
 
+class MajWorker(QThread):
+    """Recherche ou installation d'une mise à jour, hors du fil de l'interface."""
+    verifie = pyqtSignal(str, str, str)     # étiquette ('' si aucune), nouveautés, erreur
+    progres = pyqtSignal(int, int)          # octets reçus, total (0 si inconnu)
+    etape = pyqtSignal(str)                 # "verification", puis "installation"
+    installe = pyqtSignal(str, str)         # version installée, erreur
+
+    def __init__(self, action: str, tag: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self.action = action
+        self.tag = tag
+
+    def run(self) -> None:
+        if self.action == "verifier":
+            try:
+                tag = mise_a_jour.derniere_version() or ""
+                notes = ""
+                if tag and mise_a_jour.plus_recente(tag, mise_a_jour.version_locale()):
+                    notes = mise_a_jour.notes_version(tag)
+                self.verifie.emit(tag, notes, "")
+            except Exception as e:      # pas d'Internet, GitHub injoignable…
+                self.verifie.emit("", "", str(e))
+            return
+        try:
+            version = mise_a_jour.installer(self.tag, progres=lambda r, t: self.progres.emit(r, t),
+                                            etape=self.etape.emit)
+            self.installe.emit(version, "")
+        except mise_a_jour.ErreurMaj as e:
+            self.installe.emit("", str(e))
+        except Exception as e:
+            self.installe.emit("", f"Erreur inattendue : {e}")
+
+
 class SpectroBox(QMainWindow):
     """Fenêtre principale — orchestre backend, threads et widgets."""
 
@@ -514,6 +548,9 @@ class SpectroBox(QMainWindow):
         else:
             saved_theme = "blanc"
         self._apply_theme(saved_theme)
+        # Mise à jour : recherche discrète quelques secondes après le démarrage
+        QTimer.singleShot(8000, lambda: self._verifier_maj(silencieux=True))
+        QTimer.singleShot(1500, self._signaler_maj_annulee)
 
     # =======================================================================
     # CONSTRUCTION DE L'INTERFACE
@@ -561,6 +598,15 @@ class SpectroBox(QMainWindow):
         self.btn_theme.setToolTip("Basculer entre le mode Blanc (Windows 95 gris) et le mode Rouge (vision nocturne)")
         self.btn_theme.clicked.connect(self._toggle_theme)
 
+        # Mise à jour par Internet (versions publiées sur GitHub)
+        self.btn_maj = QPushButton("Mise à jour")
+        self.btn_maj.setToolTip(f"Version installée : {mise_a_jour.version_locale()}. "
+                                "Chercher une nouvelle version sur Internet.")
+        self.btn_maj.clicked.connect(self._on_maj_clicked)
+        self._maj_tag = ""
+        self._maj_notes = ""
+        self._maj_worker = None
+
         # Boutons système
         self.btn_reboot = QPushButton("Redémarrer")
         self.btn_reboot.clicked.connect(self._confirm_reboot)
@@ -578,6 +624,7 @@ class SpectroBox(QMainWindow):
         top_bar.addStretch()
         top_bar.addWidget(self.btn_mode)
         top_bar.addWidget(self.btn_theme)
+        top_bar.addWidget(self.btn_maj)
         top_bar.addWidget(self.btn_reboot)
         top_bar.addWidget(self.btn_shutdown)
         main_layout.addWidget(header_widget)
@@ -2287,6 +2334,140 @@ class SpectroBox(QMainWindow):
         mounts = [m for m in mounts if m]
         return mounts or [self._resolve_device_name("MONTURE")]
 
+    # =======================================================================
+    # MISE À JOUR PAR INTERNET
+    # =======================================================================
+
+    def _signaler_maj_annulee(self) -> None:
+        f = Path(mise_a_jour.dossier_appli()) / "derniere_maj_annulee.txt"
+        if f.exists():
+            texte = f.read_text(encoding="utf-8").strip()
+            f.unlink(missing_ok=True)
+            self._log(" " + texte, logging.WARNING)
+            QMessageBox.warning(self, "Mise à jour annulée", texte)
+
+    def _occupe(self) -> bool:
+        return any(w is not None and w.isRunning() for w in (self.guider, self.sequence, self.autofocus))
+
+    def _verifier_maj(self, silencieux: bool) -> None:
+        if self._maj_worker is not None and self._maj_worker.isRunning():
+            return
+        self._maj_silencieux = silencieux
+        if not silencieux:
+            self.btn_maj.setText("Recherche…")
+            self.btn_maj.setEnabled(False)
+        w = MajWorker("verifier", parent=self)
+        w.verifie.connect(self._on_maj_verifiee)
+        self._maj_worker = w
+        w.start()
+
+    def _on_maj_verifiee(self, tag: str, notes: str, erreur: str) -> None:
+        self.btn_maj.setEnabled(True)
+        locale = mise_a_jour.version_locale()
+        nouvelle = bool(tag) and mise_a_jour.plus_recente(tag, locale)
+        self._maj_tag = tag if nouvelle else ""
+        self._maj_notes = notes if nouvelle else ""
+        self.btn_maj.setText(f"Mise à jour : {tag} disponible" if nouvelle else "Mise à jour")
+        self.btn_maj.setStyleSheet("font-weight: bold;" if nouvelle else "")
+        if nouvelle:
+            self._log(f" Nouvelle version {tag} disponible (installée : {locale})")
+        if self._maj_silencieux:
+            return
+        if erreur:
+            QMessageBox.warning(
+                self, "Mise à jour",
+                "Pas d'accès à Internet.\n\nPour les mises à jour, branchez la SpectroBox sur votre box "
+                f"avec un câble réseau, puis réessayez.\n\n(Détail : {erreur})")
+        elif not nouvelle:
+            QMessageBox.information(self, "Mise à jour", f"SpectroBox est à jour (version {locale}).")
+        else:
+            self._proposer_maj()
+
+    def _on_maj_clicked(self) -> None:
+        if self._maj_tag:
+            self._proposer_maj()
+        else:
+            self._verifier_maj(silencieux=False)
+
+    def _proposer_maj(self) -> None:
+        if mise_a_jour.copie_git():
+            QMessageBox.information(
+                self, "Mise à jour",
+                f"La version {self._maj_tag} est disponible.\n\n"
+                "Cette copie de SpectroBox vient de git : mettez-la à jour avec « git pull ».")
+            return
+        if self._occupe():
+            QMessageBox.warning(self, "Mise à jour",
+                                "Une acquisition est en cours. Arrêtez-la avant d'installer la mise à jour.")
+            return
+        notes = self._maj_notes
+        if len(notes) > 1500:
+            notes = notes[:1500].rstrip() + "…"
+        texte = (f"Version installée : {mise_a_jour.version_locale()}\n"
+                 f"Nouvelle version : {self._maj_tag.lstrip('vV')}\n\n")
+        if notes:
+            texte += f"Nouveautés :\n{notes}\n\n"
+        texte += ("Installer maintenant ? SpectroBox redémarrera tout seul.\n"
+                  "Si la nouvelle version ne démarre pas, l'ancienne sera remise automatiquement.")
+        rep = QMessageBox.question(self, "Mise à jour", texte,
+                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if rep == QMessageBox.StandardButton.Yes:
+            self._installer_maj()
+
+    def _installer_maj(self) -> None:
+        dlg = QProgressDialog("Téléchargement de la nouvelle version…", "", 0, 0, self)
+        dlg.setWindowTitle("Mise à jour")
+        dlg.setCancelButton(None)
+        dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dlg.setMinimumDuration(0)
+        dlg.setMinimumWidth(420)
+        dlg.show()
+        self._maj_dialog = dlg
+        self.btn_maj.setEnabled(False)
+        w = MajWorker("installer", self._maj_tag, self)
+        w.progres.connect(self._on_maj_progres)
+        w.etape.connect(self._on_maj_etape)
+        w.installe.connect(self._on_maj_installee)
+        self._maj_worker = w
+        w.start()
+
+    def _on_maj_progres(self, recu: int, total: int) -> None:
+        if total > 0:
+            self._maj_dialog.setRange(0, total)
+            self._maj_dialog.setValue(recu)
+        self._maj_dialog.setLabelText(f"Téléchargement de la nouvelle version… {recu // 1024} Ko")
+
+    def _on_maj_etape(self, etape: str) -> None:
+        self._maj_dialog.setRange(0, 0)
+        if etape == "verification":
+            self._maj_dialog.setLabelText("Vérification de la nouvelle version (une minute environ)…")
+        else:
+            self._maj_dialog.setLabelText("Installation…")
+
+    def _on_maj_installee(self, version: str, erreur: str) -> None:
+        self._maj_dialog.close()
+        self.btn_maj.setEnabled(True)
+        if erreur:
+            self._log(f" Mise à jour non installée : {erreur}", logging.ERROR)
+            QMessageBox.critical(self, "Mise à jour",
+                                 f"La mise à jour n'a pas été installée. Rien n'a été changé.\n\n{erreur}")
+            return
+        self._log(f" Version {version} installée, redémarrage de l'appli")
+        QMessageBox.information(self, "Mise à jour", f"Version {version} installée.\nSpectroBox redémarre.")
+        self._redemarrer_appli()
+
+    def _redemarrer_appli(self) -> None:
+        """Relance l'appli sur place. os.execv saute les fonctions atexit : on les appelle ici."""
+        self._save_settings()
+        self.settings.sync()
+        self.stop_all()
+        for arret in (self.server.stop, self.client.disconnect, pi_hw.cleanup):
+            try:
+                arret()
+            except Exception:
+                pass
+        mise_a_jour.relancer()
+
     def _confirm_reboot(self) -> None:
         reply = QMessageBox.question(
             self, "Confirmer redémarrage",
@@ -2511,6 +2692,8 @@ class SpectroBox(QMainWindow):
             mount_devices=self._selected_mounts(),
             mode=self.mode(),
             pose_duration_s=self.spin_pose.value(),
+            role_astrometrie=self._role_astrometrie(),
+            camera_astrometrie=self._resolve_device_name(self._role_astrometrie()),
         )
         self.sequence = SequenceWorker(params, self.client)
         self.sequence.log_sig.connect(self._log)
@@ -2533,9 +2716,26 @@ class SpectroBox(QMainWindow):
     def _update_centering_status(self, dx: float, dy: float, status: str) -> None:
         self.lbl_slit_status.setText(f"{status}   ΔX={dx:+.1f}px   ΔY={dy:+.1f}px")
 
+    def _viseur_actif(self) -> bool:
+        d = getattr(self, "devices", {}).get("VISEUR")
+        return d is not None and d["active"].isChecked()
+
+    def _role_astrometrie(self) -> str:
+        """Le viseur est facultatif : sans lui, l'astrométrie se fait sur la caméra de guidage."""
+        return "VISEUR" if self._viseur_actif() else "GUIDE"
+
     def _show_finder_image(self, img_hw: np.ndarray) -> None:
-        """Affiche une image (H, W) dans le viseur — axes explicites."""
+        """Affiche une image (H, W) d'astrométrie : dans le viseur, ou dans l'onglet Autoguidage sans viseur."""
         self.latest_finder_img = img_hw.copy()
+        if not self._viseur_actif():
+            self.view_guide.setImage(
+                img_hw, autoRange=False, autoLevels=False,
+                levels=(np.percentile(img_hw, 1), np.percentile(img_hw, 99.5)),
+                axes={"x": 1, "y": 0},
+            )
+            if self.tabs.currentIndex() == 0 or not self.tabs.isTabVisible(self.tabs.currentIndex()):
+                self.tabs.setCurrentIndex(1)
+            return
         self.view_finder.setImage(
             img_hw, autoRange=False, autoLevels=False,
             levels=(np.percentile(img_hw, 1), np.percentile(img_hw, 99.5)),
@@ -2878,9 +3078,11 @@ class SpectroBox(QMainWindow):
     # =======================================================================
 
     def _detect_slit(self) -> None:
-        img = self.latest_finder_img if self.latest_finder_img is not None else self.view_finder.image
+        vue = self.view_finder if self._viseur_actif() else self.view_guide
+        img = self.latest_finder_img if self.latest_finder_img is not None else vue.image
         if img is None:
-            self._log(" Aucune image dans le viseur — lancez d'abord la séquence")
+            source = "le viseur" if self._viseur_actif() else "la caméra de guidage"
+            self._log(f" Aucune image dans {source} — lancez d'abord la séquence")
             return
         # Récupérer image 2D (H, W)
         if img.ndim == 3:
@@ -2902,16 +3104,24 @@ class SpectroBox(QMainWindow):
         if result.found:
             self._slit_cx = result.cx
             self._slit_cy = result.cy
-            self.slit_overlay.setVisible(True)
-            self.slit_overlay.setPos([result.x1, result.y1])
-            self.slit_overlay.setPoints([[0, 0], [result.x2 - result.x1,
-                                                   result.y2 - result.y1]])
+            # Trait de la fente : recréé à chaque détection (LineSegmentROI n'a pas de setPoints)
+            self.view_finder.removeItem(self.slit_overlay)
+            self.slit_overlay = pg.LineSegmentROI(
+                [[result.x1, result.y1], [result.x2, result.y2]],
+                pen=pg.mkPen(color=self._col("slit_overlay"), width=2), movable=False)
+            self.view_finder.addItem(self.slit_overlay)
+            self.slit_overlay.setVisible(self._viseur_actif())
             self.lbl_slit_detect.setText(
                 f" {result.orientation}  L={result.length:.0f}px  "
                 f"({result.cx:.0f},{result.cy:.0f})"
             )
             self._slit_detect_ok = True
             self.lbl_slit_detect.setStyleSheet(f"color:{self._col('ok')}; font-weight:bold;")
+            if not self._viseur_actif():
+                # Sans viseur, la fente est repérée directement sur l'image de guidage
+                self.slit_rect.setPos(result.cx, result.cy)
+                self._log(f" Fente trouvée sur la caméra de guidage : ({result.cx:.0f}, {result.cy:.0f}) px")
+                return
             if overlay is not None and overlay.ndim == 3:
                 # Même convention (H, W) que le reste : y=lignes, x=colonnes
                 self.view_finder.setImage(
@@ -2996,6 +3206,9 @@ class SpectroBox(QMainWindow):
         
         cb_active = QCheckBox(role)
         cb_active.setChecked(role != "SPECTRO" or self.obs_mode == "spectro")
+        if role == "VISEUR":
+            cb_active.setToolTip("Facultatif : sans viseur, l'astrométrie et la détection de la fente "
+                                 "se font sur la caméra de guidage.")
         cb_active.toggled.connect(self._on_active_checkbox_toggled)
         
         cb_driver = QComboBox()

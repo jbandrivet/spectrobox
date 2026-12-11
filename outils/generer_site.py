@@ -12,7 +12,9 @@ SORTIE = RACINE / "docs"
 GITHUB = "https://github.com/jbandrivet/spectrobox"
 SITE = "https://jbandrivet.github.io/spectrobox"
 
-MENU = (("index.html", "Accueil"), ("captures.html", "Captures d'écran"), ("installer.html", "Installer"))
+GITHUB_EKOS = "https://github.com/jbandrivet/spectro-ekos"
+MENU = (("index.html", "Accueil"), ("captures.html", "Captures d'écran"), ("installer.html", "Installer"),
+        ("ekos.html", "Module Ekos"))
 LIENS = (("GotoAndrivet", "https://goto-andrivet.duckdns.org/"), ("INDI", "https://indilib.org/"),
          ("KStars et Ekos", "https://kstars.kde.org/fr/"), ("Astrometry.net", "https://astrometry.net/"),
          ("Raspberry Pi", "https://www.raspberrypi.com/"), ("Stellarium", "https://stellarium.org/fr/"))
@@ -24,8 +26,10 @@ DESCRIPTIONS = {
                   "guidage sur la fente, étalonnage du spectre et mode nuit tout rouge.",
     "captures.html": "Captures d'écran de SpectroBox : autoguidage sur la fente, viseur, dôme, lampes, "
                      "en affichage gris ou rouge.",
-    "installer.html": "Installer SpectroBox : essai sur un PC Linux ou fabrication d'une carte SD complète "
-                      "pour Raspberry Pi.",
+    "installer.html": "Installer SpectroBox : essai sur un PC Linux, fabrication d'une carte SD complète "
+                      "pour Raspberry Pi et mises à jour par Internet.",
+    "ekos.html": "Spectro Ekos : la spectroscopie de SpectroBox dans une fenêtre branchée sur KStars et Ekos, "
+                 "avec détection de la fente, guidage sur la fente et étalonnage du spectre.",
 }
 
 
@@ -127,6 +131,8 @@ les caméras, le focuseur et le dôme par <a href="https://indilib.org/">INDI</a
 (exoplanètes, transits).</td></tr>
 <tr><td class="symbole">◆</td><td><strong>La fente</strong> est trouvée toute seule sur l'image du viseur. L'étoile y est
 amenée puis tenue pendant la pose.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Le viseur est facultatif</strong> : sans lui, la reconnaissance du champ et la
+recherche de la fente se font sur la caméra de guidage.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Le spectre</strong> : profil sur une zone choisie, étalonnage en longueur
 d'onde en cliquant sur des raies connues, dark, empilement de poses, export CSV et FITS.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>La mise au point</strong> à la main ou automatique, par courbe en V.</td></tr>
@@ -136,6 +142,8 @@ l'écran.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>137 objets</strong> au catalogue : Messier et étoiles brillantes.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Gris le jour, tout rouge la nuit</strong> pour garder la vision nocturne :
 un seul bouton.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Mises à jour par Internet</strong> : un bouton sur l'écran, plus besoin
+de sortir la carte SD.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Sans fil</strong> : la Pi crée son propre Wi-Fi. Son écran s'affiche dans le
 navigateur d'une tablette ou d'un PC.</td></tr>
 </table>
@@ -144,6 +152,12 @@ navigateur d'une tablette ou d'un PC.</td></tr>
 <h2>La nuit, tout passe au rouge</h2>
 <p>Boutons, courbes, repères, voyants et images : rien ne reste blanc, vert ou bleu.</p>
 <div class="vues">{figure("autoguidage-rouge.png", "Le même écran en mode nuit")}</div>
+</div>
+<div class="panneau">
+<h2>Vous pilotez déjà avec KStars et Ekos ?</h2>
+<p><strong>Spectro Ekos</strong> reprend la fente, le guidage sur la fente et le spectre de SpectroBox dans une
+fenêtre à part, branchée sur Ekos, sur votre PC.</p>
+<p class="centre"><a class="bouton" href="ekos.html">Découvrir le module Ekos</a></p>
 </div>
 <div class="panneau">
 {ATTENTION}
@@ -191,6 +205,7 @@ venv/bin/python main.py</code></pre>
 <tr><td>F11</td><td>plein écran ou fenêtre</td></tr>
 </table></div>
 <p>Pour du vrai matériel, il faut aussi INDI (<code>indiserver</code> et les pilotes de votre matériel).</p>
+<p>Pour mettre à jour une copie faite avec <code>git clone</code> : <code>git pull</code> dans le dossier.</p>
 <hr class="arc-en-ciel">
 <h2>Fabriquer la carte SD de la Pi</h2>
 <p>Le script <code>build_and_flash_spectrobox.sh</code> prépare une carte complète pour Raspberry Pi 3 ou plus
@@ -208,12 +223,78 @@ Le script refuse d'écrire sur le disque du PC et relit la carte à la fin.</p>
 <li>Depuis une tablette ou un PC branché sur ce Wi-Fi, l'écran de la Pi s'ouvre à l'adresse
 <code>http://10.42.0.1:8080</code>.</li>
 </ul>
+<h2>Mettre à jour</h2>
+<p>Branchez la Pi sur votre box avec un câble réseau : son Wi-Fi sert à s'y connecter depuis une tablette, pas à
+aller sur Internet. Au démarrage, elle regarde si une nouvelle version est sortie. Le bouton
+<strong>Mise à jour</strong> en haut de l'écran l'annonce alors. Un clic : elle se met à jour et relance l'appli.</p>
+<ul class="fichiers">
+<li>Rien ne s'installe sans qu'on le demande, et jamais pendant une acquisition.</li>
+<li>La nouvelle version est d'abord essayée à part : si elle est abîmée, rien n'est changé.</li>
+<li>L'ancienne version est gardée. Si la nouvelle plante deux démarrages de suite, la Pi remet l'ancienne toute
+seule.</li>
+<li>Les réglages et les images restent.</li>
+</ul>
+<p>Les cartes faites avant la version 1.1.0 n'ont pas encore ce bouton : il faut les refaire, ou y recopier une
+dernière fois les fichiers de l'appli dans <code>/home/spectrobox</code>.</p>
 <div class="alerte note">
 <p class="titre-alerte">À savoir</p>
 <p>L'écran de la Pi est visible sans mot de passe par toute personne connectée au Wi-Fi « SpectroBox-WiFi ».
 Choisissez un bon mot de passe Wi-Fi.</p>
 </div>
 <p class="source">Tous les détails sont dans le <a href="{GITHUB}#readme">README sur GitHub</a>.</p>
+</div>"""
+
+EKOS = f"""<div class="panneau">
+<h1>Module Ekos : Spectro Ekos</h1>
+<p>Vous pilotez déjà votre télescope avec <a href="https://kstars.kde.org/fr/">KStars et Ekos</a> sur un PC ?
+<strong>Spectro Ekos</strong> reprend la spectroscopie de SpectroBox dans une fenêtre à part, branchée sur Ekos.
+Ekos et Spectro Ekos se partagent la même monture et les mêmes caméras.</p>
+<div class="vues">{figure("ekos-guidage.png", "L'étoile tenue sur la fente, avec l'écart au fil du temps")}</div>
+<p class="centre"><a class="bouton" href="{GITHUB_EKOS}">Voir le code sur GitHub</a></p>
+</div>
+<div class="panneau">
+<h2>Ce qu'il fait</h2>
+<table class="fonctions">
+<tr><td class="symbole">◆</td><td><strong>Deux caméras</strong> : une pour la fente et le guidage, une pour le
+spectre.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>La cible</strong> est cherchée dans KStars par son nom (Véga, M 57…), puis
+la monture y va. Jamais de synchronisation de la monture.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>La fente</strong> est trouvée toute seule sur l'image, ou placée en deux
+clics.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Le guidage sur la fente</strong> : l'étoile est mesurée sur ce qui dépasse de
+chaque côté de la fente, et tenue dessus pendant les poses.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Le spectre</strong> : série de poses qui attendent que l'étoile soit sur la
+fente, image empilée, extraction.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>L'étalonnage en longueur d'onde</strong> en cliquant sur des raies connues
+(hydrogène, néon…), puis enregistrement en .dat et en FITS.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Un simulateur</strong> : une fausse monture et deux fausses caméras pour
+essayer sans matériel, sans toucher à Ekos.</td></tr>
+</table>
+</div>
+<div class="panneau">
+<h2>Captures d'écran</h2>
+<p>Prises avec le simulateur. Cliquez sur une image pour l'agrandir.</p>
+<div class="vues">
+{figure("ekos-connexion.png", "Connexion à Ekos et choix des appareils")}
+{figure("ekos-spectre.png", "Le spectre de Véga étalonné sur les raies de l'hydrogène")}
+</div>
+</div>
+<div class="panneau document">
+<h2>Installer</h2>
+<div class="alerte warning">
+<p class="titre-alerte">Pas encore essayé sur le ciel</p>
+<p>Spectro Ekos a seulement été essayé avec son simulateur, pas encore avec un vrai télescope.</p>
+</div>
+<p>Il faut un PC sous Linux avec KStars et Ekos, INDI (paquet <code>indi-bin</code>) et un Python 3 récent
+(essayé avec Python 3.14).</p>
+<pre><code>git clone {GITHUB_EKOS}.git
+cd spectro-ekos
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+venv/bin/python main.py</code></pre>
+<p>Pour essayer sans matériel : onglet <strong>Connexion</strong>, bouton <strong>Essayer avec le
+simulateur</strong>.</p>
+<p class="source">Le déroulé d'une soirée est dans le <a href="{GITHUB_EKOS}#readme">README sur GitHub</a>.</p>
 </div>"""
 
 ICONE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -232,7 +313,7 @@ def main():
     (SORTIE / "statique").mkdir(parents=True, exist_ok=True)
     (SORTIE / "statique" / "icone.svg").write_text(ICONE, encoding="utf-8")
     for actif, titre, contenu in (("index.html", "Accueil", ACCUEIL), ("captures.html", "Captures d'écran", CAPTURES),
-                                  ("installer.html", "Installer", INSTALLER)):
+                                  ("installer.html", "Installer", INSTALLER), ("ekos.html", "Module Ekos", EKOS)):
         (SORTIE / actif).write_text(page(actif, titre, contenu), encoding="utf-8")
     plan = "\n".join(f"  <url><loc>{SITE}/{a}</loc></url>" for a, _ in MENU)
     (SORTIE / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'

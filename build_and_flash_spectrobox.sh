@@ -297,7 +297,7 @@ echo "spectrobox" > "$MNT_ROOT/etc/hostname"
 sed -i 's/raspberrypi/spectrobox/g' "$MNT_ROOT/etc/hosts"
 
 # Copie des fichiers Python et de configuration
-for f in spectrobox_core.py spectrobox_ui.py main.py catalogue.json zwo_native.py; do
+for f in spectrobox_core.py spectrobox_ui.py main.py mise_a_jour.py catalogue.json zwo_native.py VERSION; do
     cp "$SRC_DIR/$f" "$MNT_ROOT/home/spectrobox/$f"
 done
 chmod 644 "$MNT_ROOT"/home/spectrobox/*.py "$MNT_ROOT/home/spectrobox/catalogue.json"

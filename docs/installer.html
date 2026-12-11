@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Installer · SpectroBox</title>
-<meta name="description" content="Installer SpectroBox : essai sur un PC Linux ou fabrication d&#x27;une carte SD complète pour Raspberry Pi.">
+<meta name="description" content="Installer SpectroBox : essai sur un PC Linux, fabrication d&#x27;une carte SD complète pour Raspberry Pi et mises à jour par Internet.">
 <link rel="canonical" href="https://jbandrivet.github.io/spectrobox/installer.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SpectroBox">
 <meta property="og:title" content="Installer · SpectroBox">
-<meta property="og:description" content="Installer SpectroBox : essai sur un PC Linux ou fabrication d&#x27;une carte SD complète pour Raspberry Pi.">
+<meta property="og:description" content="Installer SpectroBox : essai sur un PC Linux, fabrication d&#x27;une carte SD complète pour Raspberry Pi et mises à jour par Internet.">
 <meta property="og:url" content="https://jbandrivet.github.io/spectrobox/installer.html">
 <meta property="og:image" content="https://jbandrivet.github.io/spectrobox/images/autoguidage-gris.png">
 <meta property="og:locale" content="fr_FR">
@@ -30,6 +30,7 @@
 <a class="bouton95" href="index.html">► Accueil</a>
 <a class="bouton95" href="captures.html">► Captures d&#x27;écran</a>
 <a class="bouton95 actif" href="installer.html">► Installer</a>
+<a class="bouton95" href="ekos.html">► Module Ekos</a>
 <a class="bouton95" href="https://github.com/jbandrivet/spectrobox">► GitHub</a>
   </nav>
   <div class="cadre">
@@ -80,6 +81,7 @@ venv/bin/python main.py</code></pre>
 <tr><td>F11</td><td>plein écran ou fenêtre</td></tr>
 </table></div>
 <p>Pour du vrai matériel, il faut aussi INDI (<code>indiserver</code> et les pilotes de votre matériel).</p>
+<p>Pour mettre à jour une copie faite avec <code>git clone</code> : <code>git pull</code> dans le dossier.</p>
 <hr class="arc-en-ciel">
 <h2>Fabriquer la carte SD de la Pi</h2>
 <p>Le script <code>build_and_flash_spectrobox.sh</code> prépare une carte complète pour Raspberry Pi 3 ou plus
@@ -97,6 +99,19 @@ Le script refuse d'écrire sur le disque du PC et relit la carte à la fin.</p>
 <li>Depuis une tablette ou un PC branché sur ce Wi-Fi, l'écran de la Pi s'ouvre à l'adresse
 <code>http://10.42.0.1:8080</code>.</li>
 </ul>
+<h2>Mettre à jour</h2>
+<p>Branchez la Pi sur votre box avec un câble réseau : son Wi-Fi sert à s'y connecter depuis une tablette, pas à
+aller sur Internet. Au démarrage, elle regarde si une nouvelle version est sortie. Le bouton
+<strong>Mise à jour</strong> en haut de l'écran l'annonce alors. Un clic : elle se met à jour et relance l'appli.</p>
+<ul class="fichiers">
+<li>Rien ne s'installe sans qu'on le demande, et jamais pendant une acquisition.</li>
+<li>La nouvelle version est d'abord essayée à part : si elle est abîmée, rien n'est changé.</li>
+<li>L'ancienne version est gardée. Si la nouvelle plante deux démarrages de suite, la Pi remet l'ancienne toute
+seule.</li>
+<li>Les réglages et les images restent.</li>
+</ul>
+<p>Les cartes faites avant la version 1.1.0 n'ont pas encore ce bouton : il faut les refaire, ou y recopier une
+dernière fois les fichiers de l'appli dans <code>/home/spectrobox</code>.</p>
 <div class="alerte note">
 <p class="titre-alerte">À savoir</p>
 <p>L'écran de la Pi est visible sans mot de passe par toute personne connectée au Wi-Fi « SpectroBox-WiFi ».

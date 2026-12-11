@@ -47,12 +47,62 @@ from __future__ import annotations
 # ─────────────────────────────────────────────
 # 1. STANDARD LIBRARY
 # ─────────────────────────────────────────────
+import os
+import shutil
 import sys
+from pathlib import Path
+
+# ─────────────────────────────────────────────
+# 1b. GARDE APRÈS MISE À JOUR
+# ─────────────────────────────────────────────
+# Écrite sans rien importer de l'appli : elle doit marcher même si la nouvelle version est cassée.
+# mise_a_jour.installer() pose le drapeau « <version> 0 ». Chaque démarrage ajoute 1 ;
+# l'appli l'efface après 30 s sans plantage. Au 3e démarrage sans effacement (deux plantages
+# de suite), on remet la version gardée dans .version_precedente/.
+DOSSIER = Path(__file__).resolve().parent
+DRAPEAU = DOSSIER / ".maj_a_verifier"
+PRECEDENTE = DOSSIER / ".version_precedente"
+FICHIERS_APPLI = ("main.py", "spectrobox_core.py", "spectrobox_ui.py", "mise_a_jour.py",
+                  "zwo_native.py", "catalogue.json", "VERSION")
+
+
+def _remettre_precedente_et_relancer(raison: str) -> None:
+    if not (PRECEDENTE / "main.py").exists():
+        DRAPEAU.unlink(missing_ok=True)
+        return
+    for f in FICHIERS_APPLI:
+        if (PRECEDENTE / f).exists():
+            shutil.copyfile(PRECEDENTE / f, DOSSIER / (f + ".nouveau"))
+            os.replace(DOSSIER / (f + ".nouveau"), DOSSIER / f)
+    DRAPEAU.unlink(missing_ok=True)
+    shutil.rmtree(DOSSIER / "__pycache__", ignore_errors=True)
+    (DOSSIER / "derniere_maj_annulee.txt").write_text(raison + "\n", encoding="utf-8")
+    os.execv(sys.executable, [sys.executable, str(DOSSIER / "main.py")] + sys.argv[1:])
+
+
+def _garde_maj() -> None:
+    if not DRAPEAU.exists():
+        return
+    try:
+        version, essais = DRAPEAU.read_text(encoding="utf-8").split()[:2]
+        essais = int(essais)
+    except (OSError, ValueError):
+        version, essais = "?", 0
+    if essais >= 2:
+        _remettre_precedente_et_relancer(f"La version {version} a planté deux démarrages de suite : "
+                                         "la version précédente a été remise.")
+    DRAPEAU.write_text(f"{version} {essais + 1}\n", encoding="utf-8")
+
+
+_garde_maj()
+# Les modules de l'appli sont à côté de main.py, quelle que soit la façon dont Python est lancé
+if str(DOSSIER) not in sys.path:
+    sys.path.insert(0, str(DOSSIER))
 
 # ─────────────────────────────────────────────
 # 2. THIRD-PARTY IMPORTS
 # ─────────────────────────────────────────────
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtWidgets import QApplication
 
 # ─────────────────────────────────────────────
@@ -83,11 +133,17 @@ def main() -> int:
         # Démarrage direct en mode Spectroscopie
         window = SpectroBox("spectro")
         window.show_full_screen()
+        if DRAPEAU.exists():
+            # 30 s sans plantage : la nouvelle version est gardée
+            QTimer.singleShot(30000, lambda: DRAPEAU.unlink(missing_ok=True))
         return app.exec()
     except Exception:
         import traceback
         traceback.print_exc()
         logger.exception("Crash fatal")
+        if DRAPEAU.exists():
+            _remettre_precedente_et_relancer("La nouvelle version a planté au démarrage : "
+                                             "la version précédente a été remise.")
         return 1
 
 

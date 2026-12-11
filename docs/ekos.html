@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module Ekos · SpectroBox</title>
+<meta name="description" content="Spectro Ekos : la spectroscopie de SpectroBox dans une fenêtre branchée sur KStars et Ekos, avec détection de la fente, guidage sur la fente et étalonnage du spectre.">
+<link rel="canonical" href="https://jbandrivet.github.io/spectrobox/ekos.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SpectroBox">
+<meta property="og:title" content="Module Ekos · SpectroBox">
+<meta property="og:description" content="Spectro Ekos : la spectroscopie de SpectroBox dans une fenêtre branchée sur KStars et Ekos, avec détection de la fente, guidage sur la fente et étalonnage du spectre.">
+<meta property="og:url" content="https://jbandrivet.github.io/spectrobox/ekos.html">
+<meta property="og:image" content="https://jbandrivet.github.io/spectrobox/images/autoguidage-gris.png">
+<meta property="og:locale" content="fr_FR">
+<link rel="icon" href="statique/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="statique/style.css">
+</head>
+<body>
+<div class="page">
+<header class="entete">
+  <p class="scintille" aria-hidden="true"><span>★</span> <span>☆</span> <span>★</span> <span>☆</span> <span>★</span></p>
+  <p class="titre"><a href="index.html">SpectroBox</a></p>
+  <p class="sous-titre">~&nbsp;La spectroscopie astronomique sur Raspberry Pi&nbsp;~</p>
+  <marquee class="defile" scrollamount="5">★ Bienvenue sur le site de SpectroBox ! ★ Fente, guidage, spectre et dôme sur un seul écran tactile ★ Affichage tout rouge pour la nuit ★ Logiciel libre et gratuit, sous licence GPL v3 ★ Bon ciel à toutes et à tous ! ★</marquee>
+</header>
+<div class="mise-en-page">
+<aside class="menu">
+  <nav>
+<a class="bouton95" href="index.html">► Accueil</a>
+<a class="bouton95" href="captures.html">► Captures d&#x27;écran</a>
+<a class="bouton95" href="installer.html">► Installer</a>
+<a class="bouton95 actif" href="ekos.html">► Module Ekos</a>
+<a class="bouton95" href="https://github.com/jbandrivet/spectrobox">► GitHub</a>
+  </nav>
+  <div class="cadre">
+    <p class="titre-cadre">Mes liens astro</p>
+    <ul>
+<li><a href="https://goto-andrivet.duckdns.org/">GotoAndrivet</a></li>
+<li><a href="https://indilib.org/">INDI</a></li>
+<li><a href="https://kstars.kde.org/fr/">KStars et Ekos</a></li>
+<li><a href="https://astrometry.net/">Astrometry.net</a></li>
+<li><a href="https://www.raspberrypi.com/">Raspberry Pi</a></li>
+<li><a href="https://stellarium.org/fr/">Stellarium</a></li>
+    </ul>
+  </div>
+  <div class="badges">
+<span class="badge"><b style="background:#000;color:#ffcc00">LINUX</b><i>inside</i></span>
+<span class="badge"><b style="background:#c51a4a;color:#fff">RASPBERRY</b><i>Pi 3 et +</i></span>
+<span class="badge"><b style="background:#306998;color:#ffd43b">PYTHON</b><i>powered</i></span>
+<span class="badge"><b style="background:#203060;color:#fff">INDI</b><i>compatible</i></span>
+<span class="badge"><b style="background:#a00;color:#fff">GPL v3</b><i>libre !</i></span>
+  </div>
+</aside>
+<main class="contenu">
+<div class="panneau">
+<h1>Module Ekos : Spectro Ekos</h1>
+<p>Vous pilotez déjà votre télescope avec <a href="https://kstars.kde.org/fr/">KStars et Ekos</a> sur un PC ?
+<strong>Spectro Ekos</strong> reprend la spectroscopie de SpectroBox dans une fenêtre à part, branchée sur Ekos.
+Ekos et Spectro Ekos se partagent la même monture et les mêmes caméras.</p>
+<div class="vues"><figure><a href="images/ekos-guidage.png"><img src="images/ekos-guidage.png" alt="L&#x27;étoile tenue sur la fente, avec l&#x27;écart au fil du temps" loading="lazy"></a><figcaption>L&#x27;étoile tenue sur la fente, avec l&#x27;écart au fil du temps</figcaption></figure></div>
+<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectro-ekos">Voir le code sur GitHub</a></p>
+</div>
+<div class="panneau">
+<h2>Ce qu'il fait</h2>
+<table class="fonctions">
+<tr><td class="symbole">◆</td><td><strong>Deux caméras</strong> : une pour la fente et le guidage, une pour le
+spectre.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>La cible</strong> est cherchée dans KStars par son nom (Véga, M 57…), puis
+la monture y va. Jamais de synchronisation de la monture.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>La fente</strong> est trouvée toute seule sur l'image, ou placée en deux
+clics.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Le guidage sur la fente</strong> : l'étoile est mesurée sur ce qui dépasse de
+chaque côté de la fente, et tenue dessus pendant les poses.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Le spectre</strong> : série de poses qui attendent que l'étoile soit sur la
+fente, image empilée, extraction.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>L'étalonnage en longueur d'onde</strong> en cliquant sur des raies connues
+(hydrogène, néon…), puis enregistrement en .dat et en FITS.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Un simulateur</strong> : une fausse monture et deux fausses caméras pour
+essayer sans matériel, sans toucher à Ekos.</td></tr>
+</table>
+</div>
+<div class="panneau">
+<h2>Captures d'écran</h2>
+<p>Prises avec le simulateur. Cliquez sur une image pour l'agrandir.</p>
+<div class="vues">
+<figure><a href="images/ekos-connexion.png"><img src="images/ekos-connexion.png" alt="Connexion à Ekos et choix des appareils" loading="lazy"></a><figcaption>Connexion à Ekos et choix des appareils</figcaption></figure>
+<figure><a href="images/ekos-spectre.png"><img src="images/ekos-spectre.png" alt="Le spectre de Véga étalonné sur les raies de l&#x27;hydrogène" loading="lazy"></a><figcaption>Le spectre de Véga étalonné sur les raies de l&#x27;hydrogène</figcaption></figure>
+</div>
+</div>
+<div class="panneau document">
+<h2>Installer</h2>
+<div class="alerte warning">
+<p class="titre-alerte">Pas encore essayé sur le ciel</p>
+<p>Spectro Ekos a seulement été essayé avec son simulateur, pas encore avec un vrai télescope.</p>
+</div>
+<p>Il faut un PC sous Linux avec KStars et Ekos, INDI (paquet <code>indi-bin</code>) et un Python 3 récent
+(essayé avec Python 3.14).</p>
+<pre><code>git clone https://github.com/jbandrivet/spectro-ekos.git
+cd spectro-ekos
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+venv/bin/python main.py</code></pre>
+<p>Pour essayer sans matériel : onglet <strong>Connexion</strong>, bouton <strong>Essayer avec le
+simulateur</strong>.</p>
+<p class="source">Le déroulé d'une soirée est dans le <a href="https://github.com/jbandrivet/spectro-ekos#readme">README sur GitHub</a>.</p>
+</div>
+</main>
+</div>
+<hr class="arc-en-ciel">
+<footer>
+  <p>SpectroBox est un logiciel libre sous licence <a href="https://github.com/jbandrivet/spectrobox/blob/main/LICENSE">GNU GPL v3</a>
+  · code source sur <a href="https://github.com/jbandrivet/spectrobox">GitHub</a></p>
+</footer>
+</div>
+<script src="statique/etoiles.js"></script>
+</body>
+</html>

@@ -9,7 +9,8 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 ## Ce qu'elle fait
 
 - **Trois modes** : spectroscopie, astrophotographie, photométrie (exoplanètes, transits).
-- **Matériel par INDI** : monture, caméra du viseur, caméra du spectre, focuseur, dôme. Les caméras ZWO sont reconnues par leur nom de modèle.
+- **Matériel par INDI** : monture, caméra du viseur, caméra de guidage, caméra du spectre, focuseur, dôme. Les caméras ZWO sont reconnues par leur nom de modèle.
+- **Viseur facultatif** : sans caméra de viseur (case VISEUR décochée dans l'onglet Matériel), la reconnaissance du champ et la détection de la fente se font sur la caméra de guidage.
 - **Catalogue** de 137 objets (Messier et étoiles brillantes) avec leurs coordonnées.
 - **Fente** : détection automatique de la fente sur l'image du viseur, puis centrage et guidage de l'étoile sur la fente.
 - **Spectre** : profil 1D sur une zone choisie, étalonnage en longueur d'onde en cliquant sur des raies connues, soustraction d'un dark, empilement de poses, export CSV et FITS.
@@ -17,6 +18,7 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 - **Dôme** : rotation qui suit le télescope, ouverture et fermeture du cimier.
 - **Lampes** de calibration (néon) et de flat (halogène).
 - **Deux affichages** : gris le jour, entièrement rouge la nuit pour garder la vision nocturne (bouton « Mode »).
+- **Mises à jour par Internet** : un bouton suffit, plus besoin de sortir la carte SD.
 - **Sans fil** : la Pi crée son propre réseau Wi-Fi « SpectroBox-WiFi ». On voit et on commande son écran depuis le navigateur d'une tablette ou d'un PC : http://10.42.0.1:8080.
 
 ![Le même écran en mode nuit](docs/images/autoguidage-rouge.png)
@@ -55,6 +57,20 @@ Raccourcis clavier :
 
 Pour piloter du vrai matériel, il faut aussi INDI (`indiserver` et les pilotes de votre matériel). Avec `solve-field` (Astrometry.net) installé, l'appli s'en sert pour la reconnaissance du champ.
 
+## Mettre à jour
+
+Quand la SpectroBox est reliée à Internet, elle regarde au démarrage si une nouvelle version est publiée sur GitHub. Le bouton **Mise à jour** de la barre du haut l'annonce alors (« Mise à jour : v1.2.0 disponible »). On peut aussi cliquer dessus pour chercher soi-même.
+
+- Rien ne s'installe sans qu'on le demande : une mise à jour ne coupe jamais une séance.
+- Pendant une acquisition, l'installation est refusée.
+- La nouvelle version est d'abord essayée à part. Si elle est abîmée ou ne se charge pas, rien n'est changé.
+- L'ancienne version est gardée. Si la nouvelle plante deux démarrages de suite, la SpectroBox remet l'ancienne toute seule et le signale.
+- Seuls les fichiers de l'appli sont remplacés : les réglages et les images restent.
+
+Pour avoir Internet, branchez la SpectroBox sur votre box avec un câble réseau : son Wi-Fi sert à s'y connecter depuis une tablette, pas à aller sur Internet.
+
+Sur un PC où SpectroBox a été récupéré avec `git clone`, la mise à jour se fait avec `git pull`.
+
 ## Fabriquer la carte SD
 
 Le script `build_and_flash_spectrobox.sh` prépare une carte SD complète pour Raspberry Pi 3 ou plus récent. Il part de Raspberry Pi OS Lite 64 bits, installe tout ce qu'il faut (INDI, PyQt6, Astropy…), puis écrit la carte.
@@ -89,6 +105,8 @@ Comptez environ une heure de préparation, puis l'écriture de la carte. Le scri
 | `spectrobox_core.py` | INDI, traitements d'image, guidage, styles d'affichage |
 | `catalogue.json` | objets du ciel et raies spectrales |
 | `zwo_native.py` | accès direct aux caméras ZWO (pas encore branché sur l'interface) |
+| `mise_a_jour.py` | mise à jour par Internet depuis les versions publiées sur GitHub |
+| `VERSION` | numéro de la version |
 | `build_and_flash_spectrobox.sh` | fabrication de la carte SD |
 | `test_spectrolab.py`, `test_dome_integration.py` | essais automatiques |
 
@@ -97,6 +115,19 @@ Lancer les essais :
 ```bash
 QT_QPA_PLATFORM=offscreen venv/bin/python -m unittest test_spectrolab
 ```
+
+## Publier une nouvelle version
+
+Les SpectroBox ne reçoivent que les versions publiées (pas chaque modification du code) :
+
+1. mettre le nouveau numéro dans `VERSION` (par exemple `1.2.0`) et l'envoyer sur GitHub ;
+2. publier la version avec la même étiquette précédée de `v`, et les nouveautés en quelques lignes :
+
+```bash
+gh release create v1.2.0 --title "SpectroBox 1.2.0" --notes "- ce qui change, en mots simples"
+```
+
+Une SpectroBox refuse une version dont le fichier `VERSION` ne correspond pas à l'étiquette.
 
 ## Licence
 

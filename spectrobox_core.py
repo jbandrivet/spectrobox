@@ -538,6 +538,9 @@ class SequenceParams:
     mount_devices: List[str]
     mode: AppMode
     pose_duration_s: int = 15
+    # Caméra qui sert à l'astrométrie : le viseur s'il y en a un, sinon la caméra de guidage
+    role_astrometrie: str = "VISEUR"
+    camera_astrometrie: str = ""
 
     @property
     def ra_degrees(self) -> float:
@@ -1981,7 +1984,9 @@ class SequenceWorker(QThread):
         self._sleep(800)
 
         # 5) Plate solving + centrage itératif ----------------------------
-        self.log_sig.emit(" Plate-solving + centrage astrométrique…")
+        nom_role = "du viseur" if self._p.role_astrometrie == "VISEUR" else "de guidage"
+        camera = f" ({self._p.camera_astrometrie})" if self._p.camera_astrometrie else ""
+        self.log_sig.emit(f" Plate-solving + centrage astrométrique sur la caméra {nom_role}{camera}…")
         offset_x, offset_y = point_err_x, point_err_y
 
         for iteration in range(6):
