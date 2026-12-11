@@ -446,7 +446,13 @@ class SpectroBox(QMainWindow):
             ]
             
         self.setWindowTitle(f"{APP_NAME} V{APP_VERSION} - Mode {self.obs_mode.upper()}")
-        self.setMinimumSize(1650, 1020)
+        # Pas plus grand que l'écran : sur un petit écran tactile, la fenêtre déborderait
+        scr = QApplication.primaryScreen()
+        if scr is not None:
+            g = scr.availableGeometry()
+            self.setMinimumSize(min(1650, g.width()), min(1020, g.height()))
+        else:
+            self.setMinimumSize(1650, 1020)
         # Thème appliqué globalement via QApplication.setStyleSheet (Windows 95 gris ou rouge)
 
         # --- Backend --------------------------------------------------
@@ -1810,11 +1816,21 @@ class SpectroBox(QMainWindow):
         QShortcut(QKeySequence("Ctrl+F"), self).activated.connect(self.run_autofocus)
         QShortcut(QKeySequence("F11"), self).activated.connect(self._toggle_fullscreen)
 
+    def show_full_screen(self) -> None:
+        """Plein écran, même sans gestionnaire de fenêtres (cas de la Pi : X lancé seul par .xinitrc).
+
+        Sans gestionnaire, showFullScreen() ne change pas la taille : on la donne nous-mêmes.
+        """
+        scr = self.screen() or QApplication.primaryScreen()
+        if scr is not None:
+            self.setGeometry(scr.geometry())
+        self.showFullScreen()
+
     def _toggle_fullscreen(self) -> None:
         if self.isFullScreen():
             self.showNormal()
         else:
-            self.showFullScreen()
+            self.show_full_screen()
 
     # =======================================================================
     # THÈME (Mode Blanc / Mode Rouge uniquement)

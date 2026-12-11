@@ -82,7 +82,7 @@ def main() -> int:
     try:
         # Démarrage direct en mode Spectroscopie
         window = SpectroBox("spectro")
-        window.showFullScreen()
+        window.show_full_screen()
         return app.exec()
     except Exception:
         import traceback
