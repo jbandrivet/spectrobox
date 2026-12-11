@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.bak-*
+# anciens scripts remplacés par build_and_flash_spectrobox.sh (gardés ici seulement)
+build_spectrobox_os.sh
+setup_spectrobox_network.sh
+astrobox.service

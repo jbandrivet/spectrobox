@@ -1,0 +1,103 @@
+# SpectroBox
+
+Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox** s'affiche en plein écran sur l'écran tactile de la Pi. Elle pilote le télescope, les caméras et le spectroscope par INDI.
+
+**Site du projet : https://jbandrivet.github.io/spectrobox/**
+
+![SpectroBox en mode clair, onglet Autoguidage](docs/images/autoguidage-gris.png)
+
+## Ce qu'elle fait
+
+- **Trois modes** : spectroscopie, astrophotographie, photométrie (exoplanètes, transits).
+- **Matériel par INDI** : monture, caméra du viseur, caméra du spectre, focuseur, dôme. Les caméras ZWO sont reconnues par leur nom de modèle.
+- **Catalogue** de 137 objets (Messier et étoiles brillantes) avec leurs coordonnées.
+- **Fente** : détection automatique de la fente sur l'image du viseur, puis centrage et guidage de l'étoile sur la fente.
+- **Spectre** : profil 1D sur une zone choisie, étalonnage en longueur d'onde en cliquant sur des raies connues, soustraction d'un dark, empilement de poses, export CSV et FITS.
+- **Mise au point** : à la main ou automatique (courbe en V).
+- **Dôme** : rotation qui suit le télescope, ouverture et fermeture du cimier.
+- **Lampes** de calibration (néon) et de flat (halogène).
+- **Deux affichages** : gris le jour, entièrement rouge la nuit pour garder la vision nocturne (bouton « Mode »).
+- **Sans fil** : la Pi crée son propre réseau Wi-Fi « SpectroBox-WiFi ». On voit et on commande son écran depuis le navigateur d'une tablette ou d'un PC : http://10.42.0.1:8080.
+
+![Le même écran en mode nuit](docs/images/autoguidage-rouge.png)
+
+> [!WARNING]
+> **Pas encore prêt pour le ciel.** En mode « Matériel réel », l'appli ne lit pas encore les images des caméras. Le spectre, le guidage et les photos restent simulés, même avec le vrai matériel branché.
+>
+> Le guidage enverrait donc de vraies impulsions à la monture, calculées sur des étoiles simulées. La séquence automatique fait aussi une synchronisation de la monture (SYNC) après une attente trop courte du GoTo.
+>
+> **N'utilisez ni le guidage ni la séquence automatique sur une vraie monture pour l'instant.**
+>
+> Le mode Simulation fonctionne entièrement. La découverte et la connexion INDI d'une vraie caméra ZWO ASI178MM ont été essayées et marchent.
+
+## Essayer sur un PC
+
+Il faut un Python 3 récent (essayé avec Python 3.13 et 3.14).
+
+```bash
+git clone https://github.com/jbandrivet/spectrobox.git
+cd spectrobox
+python3 -m venv venv
+venv/bin/pip install PyQt6 pyqtgraph numpy scipy astropy astroquery scikit-image opencv-python-headless
+venv/bin/python main.py
+```
+
+L'appli s'ouvre en plein écran. Cliquez sur **MATÉRIEL RÉEL** pour passer en **MODE SIMULATION**, puis sur **LANCER**.
+
+Raccourcis clavier :
+
+| Touche | Action |
+|---|---|
+| Échap | tout arrêter |
+| Ctrl+G | lancer la séquence |
+| Ctrl+F | mise au point automatique |
+| F11 | plein écran ou fenêtre |
+
+Pour piloter du vrai matériel, il faut aussi INDI (`indiserver` et les pilotes de votre matériel). Avec `solve-field` (Astrometry.net) installé, l'appli s'en sert pour la reconnaissance du champ.
+
+## Fabriquer la carte SD
+
+Le script `build_and_flash_spectrobox.sh` prépare une carte SD complète pour Raspberry Pi 3 ou plus récent. Il part de Raspberry Pi OS Lite 64 bits, installe tout ce qu'il faut (INDI, PyQt6, Astropy…), puis écrit la carte.
+
+Il faut un PC sous Linux avec `qemu-user-static` (pour faire tourner les programmes de la Pi sur le PC), une carte SD de 16 Go ou plus (l'image fait 10 Go), et l'image de Raspberry Pi OS Lite arm64.
+
+```bash
+sudo bash build_and_flash_spectrobox.sh ~/Téléchargements/2026-04-21-raspios-trixie-arm64-lite.img.xz
+```
+
+Au début, le script demande deux mots de passe : celui du compte `spectrobox` de la Pi et celui du Wi-Fi « SpectroBox-WiFi » (8 caractères au moins). On peut aussi les donner par les variables `SPECTROBOX_MDP` et `SPECTROBOX_WIFI_MDP`.
+
+Autres réglages possibles :
+
+| Variable | Rôle |
+|---|---|
+| `SD_DEV=/dev/sdX` | carte à écrire (sinon le script la cherche) |
+| `ASSUME_YES=1` | ne pas demander de confirmation avant d'écrire |
+| `REUTILISER_IMAGE=1` | garder l'image déjà préparée au lieu de repartir de zéro |
+
+Comptez environ une heure de préparation, puis l'écriture de la carte. Le script refuse d'écrire sur le disque du PC ou sur celui qui porte ses propres fichiers. Il relit la carte après l'écriture.
+
+> [!NOTE]
+> L'écran de la Pi est visible sans mot de passe par toute personne connectée au Wi-Fi « SpectroBox-WiFi ». Choisissez un bon mot de passe Wi-Fi.
+
+## Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `main.py` | point de départ de l'appli |
+| `spectrobox_ui.py` | l'interface |
+| `spectrobox_core.py` | INDI, traitements d'image, guidage, styles d'affichage |
+| `catalogue.json` | objets du ciel et raies spectrales |
+| `zwo_native.py` | accès direct aux caméras ZWO (pas encore branché sur l'interface) |
+| `build_and_flash_spectrobox.sh` | fabrication de la carte SD |
+| `test_spectrolab.py`, `test_dome_integration.py` | essais automatiques |
+
+Lancer les essais :
+
+```bash
+QT_QPA_PLATFORM=offscreen venv/bin/python -m unittest test_spectrolab
+```
+
+## Licence
+
+SpectroBox est un logiciel libre sous licence [GNU GPL v3](LICENSE).

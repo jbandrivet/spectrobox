@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpectroBox : spectroscopie astronomique sur Raspberry Pi</title>
+<meta name="description" content="SpectroBox : boîtier libre de spectroscopie astronomique sur Raspberry Pi, avec écran tactile, guidage sur la fente, étalonnage du spectre et mode nuit tout rouge.">
+<link rel="canonical" href="https://jbandrivet.github.io/spectrobox/index.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SpectroBox">
+<meta property="og:title" content="SpectroBox : spectroscopie astronomique sur Raspberry Pi">
+<meta property="og:description" content="SpectroBox : boîtier libre de spectroscopie astronomique sur Raspberry Pi, avec écran tactile, guidage sur la fente, étalonnage du spectre et mode nuit tout rouge.">
+<meta property="og:url" content="https://jbandrivet.github.io/spectrobox/index.html">
+<meta property="og:image" content="https://jbandrivet.github.io/spectrobox/images/autoguidage-gris.png">
+<meta property="og:locale" content="fr_FR">
+<link rel="icon" href="statique/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="statique/style.css">
+</head>
+<body>
+<div class="page">
+<header class="entete">
+  <p class="scintille" aria-hidden="true"><span>★</span> <span>☆</span> <span>★</span> <span>☆</span> <span>★</span></p>
+  <p class="titre"><a href="index.html">SpectroBox</a></p>
+  <p class="sous-titre">~&nbsp;La spectroscopie astronomique sur Raspberry Pi&nbsp;~</p>
+  <marquee class="defile" scrollamount="5">★ Bienvenue sur le site de SpectroBox ! ★ Fente, guidage, spectre et dôme sur un seul écran tactile ★ Affichage tout rouge pour la nuit ★ Logiciel libre et gratuit, sous licence GPL v3 ★ Bon ciel à toutes et à tous ! ★</marquee>
+</header>
+<div class="mise-en-page">
+<aside class="menu">
+  <nav>
+<a class="bouton95 actif" href="index.html">► Accueil</a>
+<a class="bouton95" href="captures.html">► Captures d&#x27;écran</a>
+<a class="bouton95" href="installer.html">► Installer</a>
+<a class="bouton95" href="https://github.com/jbandrivet/spectrobox">► GitHub</a>
+  </nav>
+  <div class="cadre">
+    <p class="titre-cadre">Mes liens astro</p>
+    <ul>
+<li><a href="https://goto-andrivet.duckdns.org/">GotoAndrivet</a></li>
+<li><a href="https://indilib.org/">INDI</a></li>
+<li><a href="https://kstars.kde.org/fr/">KStars et Ekos</a></li>
+<li><a href="https://astrometry.net/">Astrometry.net</a></li>
+<li><a href="https://www.raspberrypi.com/">Raspberry Pi</a></li>
+<li><a href="https://stellarium.org/fr/">Stellarium</a></li>
+    </ul>
+  </div>
+  <div class="badges">
+<span class="badge"><b style="background:#000;color:#ffcc00">LINUX</b><i>inside</i></span>
+<span class="badge"><b style="background:#c51a4a;color:#fff">RASPBERRY</b><i>Pi 3 et +</i></span>
+<span class="badge"><b style="background:#306998;color:#ffd43b">PYTHON</b><i>powered</i></span>
+<span class="badge"><b style="background:#203060;color:#fff">INDI</b><i>compatible</i></span>
+<span class="badge"><b style="background:#a00;color:#fff">GPL v3</b><i>libre !</i></span>
+  </div>
+</aside>
+<main class="contenu">
+<div class="panneau">
+<h1>Bienvenue !</h1>
+<p><strong>SpectroBox</strong> transforme un Raspberry Pi en boîtier de spectroscopie pour le télescope.
+L'appli <strong>AstroBox</strong> s'affiche en plein écran sur l'écran tactile de la Pi. Elle pilote la monture,
+les caméras, le focuseur et le dôme par <a href="https://indilib.org/">INDI</a>.</p>
+<div class="vues"><figure><a href="images/autoguidage-gris.png"><img src="images/autoguidage-gris.png" alt="L&#x27;étoile tenue dans la fente pendant la pose" loading="lazy"></a><figcaption>L&#x27;étoile tenue dans la fente pendant la pose</figcaption></figure></div>
+<p class="centre"><a class="bouton" href="installer.html">Installer SpectroBox</a>
+<a class="bouton" href="https://github.com/jbandrivet/spectrobox">Voir le code sur GitHub</a></p>
+</div>
+<div class="panneau">
+<h2>Ce qu'elle fait</h2>
+<table class="fonctions">
+<tr><td class="symbole">◆</td><td><strong>Trois modes</strong> : spectroscopie, astrophotographie et photométrie
+(exoplanètes, transits).</td></tr>
+<tr><td class="symbole">◆</td><td><strong>La fente</strong> est trouvée toute seule sur l'image du viseur. L'étoile y est
+amenée puis tenue pendant la pose.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Le spectre</strong> : profil sur une zone choisie, étalonnage en longueur
+d'onde en cliquant sur des raies connues, dark, empilement de poses, export CSV et FITS.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>La mise au point</strong> à la main ou automatique, par courbe en V.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Le dôme</strong> suit le télescope ; le cimier s'ouvre et se ferme depuis
+l'écran.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Les lampes</strong> de calibration (néon) et de flat (halogène).</td></tr>
+<tr><td class="symbole">◆</td><td><strong>137 objets</strong> au catalogue : Messier et étoiles brillantes.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Gris le jour, tout rouge la nuit</strong> pour garder la vision nocturne :
+un seul bouton.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Sans fil</strong> : la Pi crée son propre Wi-Fi. Son écran s'affiche dans le
+navigateur d'une tablette ou d'un PC.</td></tr>
+</table>
+</div>
+<div class="panneau">
+<h2>La nuit, tout passe au rouge</h2>
+<p>Boutons, courbes, repères, voyants et images : rien ne reste blanc, vert ou bleu.</p>
+<div class="vues"><figure><a href="images/autoguidage-rouge.png"><img src="images/autoguidage-rouge.png" alt="Le même écran en mode nuit" loading="lazy"></a><figcaption>Le même écran en mode nuit</figcaption></figure></div>
+</div>
+<div class="panneau">
+<div class="alerte warning">
+<p class="titre-alerte">Pas encore prêt pour le ciel</p>
+<p>En mode <strong>Matériel réel</strong>, l'appli ne lit pas encore les images des caméras : le spectre, le guidage
+et les photos restent simulés, même avec le vrai matériel branché. Le guidage enverrait donc de vraies impulsions à la
+monture, calculées sur des étoiles simulées, et la séquence automatique synchronise la monture après une attente
+trop courte du GoTo.</p>
+<p><strong>N'utilisez ni le guidage ni la séquence automatique sur une vraie monture pour l'instant.</strong>
+Le mode Simulation, lui, fonctionne entièrement.</p>
+</div>
+</div>
+</main>
+</div>
+<hr class="arc-en-ciel">
+<footer>
+  <p>SpectroBox est un logiciel libre sous licence <a href="https://github.com/jbandrivet/spectrobox/blob/main/LICENSE">GNU GPL v3</a>
+  · code source sur <a href="https://github.com/jbandrivet/spectrobox">GitHub</a></p>
+</footer>
+</div>
+<script src="statique/etoiles.js"></script>
+</body>
+</html>

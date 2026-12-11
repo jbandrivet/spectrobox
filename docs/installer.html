@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Installer · SpectroBox</title>
+<meta name="description" content="Installer SpectroBox : essai sur un PC Linux ou fabrication d&#x27;une carte SD complète pour Raspberry Pi.">
+<link rel="canonical" href="https://jbandrivet.github.io/spectrobox/installer.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SpectroBox">
+<meta property="og:title" content="Installer · SpectroBox">
+<meta property="og:description" content="Installer SpectroBox : essai sur un PC Linux ou fabrication d&#x27;une carte SD complète pour Raspberry Pi.">
+<meta property="og:url" content="https://jbandrivet.github.io/spectrobox/installer.html">
+<meta property="og:image" content="https://jbandrivet.github.io/spectrobox/images/autoguidage-gris.png">
+<meta property="og:locale" content="fr_FR">
+<link rel="icon" href="statique/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="statique/style.css">
+</head>
+<body>
+<div class="page">
+<header class="entete">
+  <p class="scintille" aria-hidden="true"><span>★</span> <span>☆</span> <span>★</span> <span>☆</span> <span>★</span></p>
+  <p class="titre"><a href="index.html">SpectroBox</a></p>
+  <p class="sous-titre">~&nbsp;La spectroscopie astronomique sur Raspberry Pi&nbsp;~</p>
+  <marquee class="defile" scrollamount="5">★ Bienvenue sur le site de SpectroBox ! ★ Fente, guidage, spectre et dôme sur un seul écran tactile ★ Affichage tout rouge pour la nuit ★ Logiciel libre et gratuit, sous licence GPL v3 ★ Bon ciel à toutes et à tous ! ★</marquee>
+</header>
+<div class="mise-en-page">
+<aside class="menu">
+  <nav>
+<a class="bouton95" href="index.html">► Accueil</a>
+<a class="bouton95" href="captures.html">► Captures d&#x27;écran</a>
+<a class="bouton95 actif" href="installer.html">► Installer</a>
+<a class="bouton95" href="https://github.com/jbandrivet/spectrobox">► GitHub</a>
+  </nav>
+  <div class="cadre">
+    <p class="titre-cadre">Mes liens astro</p>
+    <ul>
+<li><a href="https://goto-andrivet.duckdns.org/">GotoAndrivet</a></li>
+<li><a href="https://indilib.org/">INDI</a></li>
+<li><a href="https://kstars.kde.org/fr/">KStars et Ekos</a></li>
+<li><a href="https://astrometry.net/">Astrometry.net</a></li>
+<li><a href="https://www.raspberrypi.com/">Raspberry Pi</a></li>
+<li><a href="https://stellarium.org/fr/">Stellarium</a></li>
+    </ul>
+  </div>
+  <div class="badges">
+<span class="badge"><b style="background:#000;color:#ffcc00">LINUX</b><i>inside</i></span>
+<span class="badge"><b style="background:#c51a4a;color:#fff">RASPBERRY</b><i>Pi 3 et +</i></span>
+<span class="badge"><b style="background:#306998;color:#ffd43b">PYTHON</b><i>powered</i></span>
+<span class="badge"><b style="background:#203060;color:#fff">INDI</b><i>compatible</i></span>
+<span class="badge"><b style="background:#a00;color:#fff">GPL v3</b><i>libre !</i></span>
+  </div>
+</aside>
+<main class="contenu">
+<div class="panneau document">
+<h1>Installer SpectroBox</h1>
+<div class="alerte warning">
+<p class="titre-alerte">Pas encore prêt pour le ciel</p>
+<p>En mode <strong>Matériel réel</strong>, l'appli ne lit pas encore les images des caméras : le spectre, le guidage
+et les photos restent simulés, même avec le vrai matériel branché. Le guidage enverrait donc de vraies impulsions à la
+monture, calculées sur des étoiles simulées, et la séquence automatique synchronise la monture après une attente
+trop courte du GoTo.</p>
+<p><strong>N'utilisez ni le guidage ni la séquence automatique sur une vraie monture pour l'instant.</strong>
+Le mode Simulation, lui, fonctionne entièrement.</p>
+</div>
+<h2>Essayer sur un PC Linux</h2>
+<p>Il faut un Python 3 récent (essayé avec Python 3.13 et 3.14).</p>
+<pre><code>git clone https://github.com/jbandrivet/spectrobox.git
+cd spectrobox
+python3 -m venv venv
+venv/bin/pip install PyQt6 pyqtgraph numpy scipy astropy astroquery scikit-image opencv-python-headless
+venv/bin/python main.py</code></pre>
+<p>L'appli s'ouvre en plein écran. Cliquez sur <strong>MATÉRIEL RÉEL</strong> pour passer en
+<strong>MODE SIMULATION</strong>, puis sur <strong>LANCER</strong>.</p>
+<div class="tableau"><table>
+<tr><th>Touche</th><th>Action</th></tr>
+<tr><td>Échap</td><td>tout arrêter</td></tr>
+<tr><td>Ctrl+G</td><td>lancer la séquence</td></tr>
+<tr><td>Ctrl+F</td><td>mise au point automatique</td></tr>
+<tr><td>F11</td><td>plein écran ou fenêtre</td></tr>
+</table></div>
+<p>Pour du vrai matériel, il faut aussi INDI (<code>indiserver</code> et les pilotes de votre matériel).</p>
+<hr class="arc-en-ciel">
+<h2>Fabriquer la carte SD de la Pi</h2>
+<p>Le script <code>build_and_flash_spectrobox.sh</code> prépare une carte complète pour Raspberry Pi 3 ou plus
+récent : il part de Raspberry Pi OS Lite 64 bits, installe tout (INDI, PyQt6, Astropy…) puis écrit la carte.</p>
+<p>Il faut un PC sous Linux avec <code>qemu-user-static</code>, une carte SD de 16 Go ou plus (l'image fait 10 Go)
+et l'image de Raspberry Pi OS Lite arm64.</p>
+<pre><code>sudo bash build_and_flash_spectrobox.sh ~/Téléchargements/2026-04-21-raspios-trixie-arm64-lite.img.xz</code></pre>
+<p>Au début, le script demande deux mots de passe : celui du compte <code>spectrobox</code> de la Pi et celui du
+Wi-Fi « SpectroBox-WiFi » (8 caractères au moins). Comptez environ une heure de préparation, puis l'écriture.
+Le script refuse d'écrire sur le disque du PC et relit la carte à la fin.</p>
+<h2>Se servir de la Pi</h2>
+<ul class="fichiers">
+<li>La Pi démarre directement sur l'appli, en plein écran.</li>
+<li>Elle crée le Wi-Fi <strong>SpectroBox-WiFi</strong>.</li>
+<li>Depuis une tablette ou un PC branché sur ce Wi-Fi, l'écran de la Pi s'ouvre à l'adresse
+<code>http://10.42.0.1:8080</code>.</li>
+</ul>
+<div class="alerte note">
+<p class="titre-alerte">À savoir</p>
+<p>L'écran de la Pi est visible sans mot de passe par toute personne connectée au Wi-Fi « SpectroBox-WiFi ».
+Choisissez un bon mot de passe Wi-Fi.</p>
+</div>
+<p class="source">Tous les détails sont dans le <a href="https://github.com/jbandrivet/spectrobox#readme">README sur GitHub</a>.</p>
+</div>
+</main>
+</div>
+<hr class="arc-en-ciel">
+<footer>
+  <p>SpectroBox est un logiciel libre sous licence <a href="https://github.com/jbandrivet/spectrobox/blob/main/LICENSE">GNU GPL v3</a>
+  · code source sur <a href="https://github.com/jbandrivet/spectrobox">GitHub</a></p>
+</footer>
+</div>
+<script src="statique/etoiles.js"></script>
+</body>
+</html>
