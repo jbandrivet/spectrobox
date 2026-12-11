@@ -108,11 +108,10 @@ def figure(image, legende):
 ATTENTION = """<div class="alerte warning">
 <p class="titre-alerte">Pas encore prêt pour le ciel</p>
 <p>En mode <strong>Matériel réel</strong>, l'appli ne lit pas encore les images des caméras : le spectre, le guidage
-et les photos restent simulés, même avec le vrai matériel branché. Le guidage enverrait donc de vraies impulsions à la
-monture, calculées sur des étoiles simulées, et la séquence automatique synchronise la monture après une attente
-trop courte du GoTo.</p>
-<p><strong>N'utilisez ni le guidage ni la séquence automatique sur une vraie monture pour l'instant.</strong>
-Le mode Simulation, lui, fonctionne entièrement.</p>
+et les photos restent simulés, même avec le vrai matériel branché.</p>
+<p>Avec une vraie monture, <strong>LANCER</strong> fait donc seulement le GoTo : il attend que la monture soit
+arrivée, puis s'arrête. Jamais de synchronisation, aucune impulsion de guidage. Le mode Simulation, lui, fonctionne
+entièrement.</p>
 </div>"""
 
 ACCUEIL = f"""<div class="panneau">
@@ -235,9 +234,9 @@ seule.</li>
 <li>Les réglages et les images restent.</li>
 </ul>
 <p><strong>Linux aussi</strong> : quand l'appli est à jour, le même bouton cherche les mises à jour de Linux et
-propose de les installer, puis de redémarrer si besoin. Sur une carte faite avant la version 1.2.0, il demande une
-seule fois le mot de passe du compte <code>spectrobox</code> : ensuite, l'appli a le droit de mettre Linux à jour,
-et rien d'autre.</p>
+propose de les installer, puis de redémarrer si besoin, sans jamais demander de mot de passe. L'appli a le droit de
+mettre Linux à jour, et rien d'autre. Sur une carte faite avant la version 1.2.0, ce droit s'active une seule fois
+depuis un PC (voir le <a href="{GITHUB}#linux-aussi">README</a>).</p>
 <p>Les cartes faites avant la version 1.1.0 n'ont pas encore ce bouton : il faut les refaire, ou y recopier une
 dernière fois les fichiers de l'appli dans <code>/home/spectrobox</code>.</p>
 <div class="alerte note">

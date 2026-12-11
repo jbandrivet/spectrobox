@@ -644,6 +644,11 @@ focus_state = FocusState()
 # ─────────────────────────────────────────────
 # 8. CLIENT INDI (socket XML)
 # ─────────────────────────────────────────────
+# Les images des caméras INDI ne sont pas encore lues : tant que c'est le cas, aucune impulsion de
+# guidage n'est envoyée à une vraie monture (elle serait calculée sur une image simulée).
+IMAGES_CAMERAS_LUES = False
+
+
 class MasterIndiClient:
     """Client INDI minimal envoyant du XML sur la socket 7624."""
 
@@ -653,6 +658,8 @@ class MasterIndiClient:
         self._lock = threading.Lock()
         self.device_states: Dict[str, str] = {}  # device_name -> "Connected" / "Failed" / "Connecting" / "Disconnected"
         self.device_drivers: Dict[str, str] = {}  # device_name -> driver_exec (e.g. "ZWO CCD ASI178MM" -> "indi_asi_ccd")
+        # monture -> (état de EQUATORIAL_EOD_COORD : Idle / Ok / Busy / Alert, AD h, Déc °)
+        self.mount_coords: Dict[str, Tuple[str, float, float]] = {}
         self._listener_thread: Optional[threading.Thread] = None
 
     @property
@@ -769,6 +776,21 @@ class MasterIndiClient:
                     elif disconnect_on:
                         if state == "Ok":
                             self.device_states[device] = "Disconnected"
+            elif elem.tag in ("defNumberVector", "setNumberVector"):
+                device = elem.get("device")
+                if not device or elem.get("name") != "EQUATORIAL_EOD_COORD":
+                    return
+                old = self.mount_coords.get(device, ("Idle", 0.0, 0.0))
+                ra, dec = old[1], old[2]
+                for child in elem:
+                    try:
+                        if child.get("name") == "RA":
+                            ra = float((child.text or "").strip())
+                        elif child.get("name") == "DEC":
+                            dec = float((child.text or "").strip())
+                    except ValueError:
+                        pass
+                self.mount_coords[device] = (elem.get("state") or old[0], ra, dec)
             elif elem.tag in ("defTextVector", "setTextVector"):
                 device = elem.get("device")
                 name = elem.get("name")
@@ -860,6 +882,29 @@ class MasterIndiClient:
         # T_indimount.Slew / SlewAsync).
         self.set_coord_action(device, "TRACK")
         self._send_radec(ra_hours, dec_degrees, device)
+
+    def wait_slew(self, devices: List[str], should_continue: Callable[[], bool],
+                  timeout_s: float = 600.0) -> str:
+        """Attend la fin du GoTo : « ok », « alerte » (refusé par la monture), « delai » ou « arret ».
+
+        Le pilote passe EQUATORIAL_EOD_COORD à Busy pendant le GoTo. Juste après l'envoi, l'état
+        peut encore être l'ancien : on laisse 3 s au pilote pour annoncer Busy.
+        """
+        debut = time.time()
+        vu_busy = False
+        while True:
+            if not should_continue():
+                return "arret"
+            etats = [self.mount_coords.get(d, ("Idle", 0.0, 0.0))[0] for d in devices]
+            if any(e == "Alert" for e in etats):
+                return "alerte"
+            if any(e == "Busy" for e in etats):
+                vu_busy = True
+            elif vu_busy or time.time() - debut > 3.0:
+                return "ok"
+            if time.time() - debut > timeout_s:
+                return "delai"
+            time.sleep(0.2)
 
     def sync_radec(self, ra_hours: float, dec_degrees: float, device: str) -> None:
         self.set_coord_action(device, "SYNC")
@@ -1766,7 +1811,7 @@ class GuiderWorker(QThread):
             self._prev_err_y = err_y
 
             # Application correction
-            if self._mode is AppMode.HARDWARE and self._client.connected:
+            if self._mode is AppMode.HARDWARE and self._client.connected and IMAGES_CAMERAS_LUES:
                 # Appliquer signes de calibration
                 ms_x = cmd_x * self._calib.scale_ms_per_px * self._calib.sign_x
                 ms_y = cmd_y * self._calib.scale_ms_per_px * self._calib.sign_y
@@ -1944,6 +1989,14 @@ class AutofocusWorker(QThread):
 # ─────────────────────────────────────────────
 # 16. SÉQUENCEUR (GOTO + solve + centrage)
 # ─────────────────────────────────────────────
+def _ecart_degres(ra1_h: float, dec1: float, ra2_h: float, dec2: float) -> float:
+    """Écart angulaire en degrés entre deux positions (AD en heures, Déc en degrés)."""
+    import math
+    a1, d1, a2, d2 = (math.radians(ra1_h * 15), math.radians(dec1), math.radians(ra2_h * 15), math.radians(dec2))
+    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(a1 - a2)
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+
 class SequenceWorker(QThread):
     """Enchaînement complet : GOTO → NASA → autofocus → plate solve → centrage.
 
@@ -1975,6 +2028,53 @@ class SequenceWorker(QThread):
     def _should_continue(self) -> bool:
         return self._running
 
+    def _goto_materiel(self, ra_h: float, dec_deg: float) -> None:
+        """Matériel réel : GoTo, puis attente de l'arrivée. Jamais de SYNC.
+
+        Les images des caméras ne sont pas encore lues : le centrage et le guidage sur la fente
+        seraient calculés sur des images simulées. La séquence s'arrête donc après le GoTo.
+        """
+        mounts = list(self._p.mount_devices)
+        if not mounts:
+            self.log_sig.emit(" Aucune monture choisie : GoTo impossible")
+            self.finished_sig.emit(False)
+            return
+        for m in mounts:
+            self._client.slew_radec(ra_h, dec_deg, m)
+        self.log_sig.emit(" GoTo en cours, attente de l'arrivée de la monture…")
+        self.progress_sig.emit(30)
+        fin = self._client.wait_slew(mounts, self._should_continue)
+        if fin == "arret":
+            self.log_sig.emit(" Séquence interrompue par l'utilisateur")
+            self.finished_sig.emit(False)
+            return
+        if fin == "alerte":
+            self.log_sig.emit(" GoTo refusé par la monture (parquée, limites, cible sous l'horizon ?)")
+            self.finished_sig.emit(False)
+            return
+        if fin == "delai":
+            self.log_sig.emit(" La monture n'est pas arrivée en 10 minutes : séquence arrêtée")
+            self.finished_sig.emit(False)
+            return
+        # Un pilote peut refuser le GoTo sans alerte (monture parquée…) : on vérifie la position.
+        rate = False
+        for m in mounts:
+            etat, ra, dec = self._client.mount_coords.get(m, ("?", float("nan"), float("nan")))
+            ecart = _ecart_degres(ra, dec, ra_h, dec_deg)
+            if not ecart <= 0.5:
+                self.log_sig.emit(f" {m} n'est pas sur la cible : AD={ra:.4f}h  DEC={dec:+.3f}° "
+                                  f"(écart {ecart:.1f}°). GoTo refusé ? Monture parquée ?")
+                rate = True
+            else:
+                self.log_sig.emit(f" {m} arrivée : AD={ra:.4f}h  DEC={dec:+.3f}°")
+        if rate:
+            self.finished_sig.emit(False)
+            return
+        self.log_sig.emit(" Matériel réel : centrage et guidage sur la fente pas encore possibles "
+                          "(les images des caméras ne sont pas encore lues). Séquence arrêtée après le GoTo.")
+        self.progress_sig.emit(100)
+        self.finished_sig.emit(True)
+
     def _sleep(self, ms: int) -> None:
         remaining = ms
         while remaining > 0 and self._running:
@@ -1991,8 +2091,8 @@ class SequenceWorker(QThread):
         self.log_sig.emit(f" GOTO  AD={ra_h:.4f}h  DEC={dec_deg:+.3f}°")
         self.progress_sig.emit(8)
         if self._p.mode is AppMode.HARDWARE:
-            for m in self._p.mount_devices:
-                self._client.slew_radec(ra_h, dec_deg, m)
+            self._goto_materiel(ra_h, dec_deg)
+            return
         self._sleep(2000)
         if not self._should_continue():
             self.finished_sig.emit(False)
@@ -2085,10 +2185,6 @@ class SequenceWorker(QThread):
         final_img = HighFiSimulators.shift_image(nasa_img, offset_x, offset_y)
         self.finder_sig.emit(self._add_slit_if_simu(final_img).copy())
         self.progress_sig.emit(95)
-
-        if self._p.mode is AppMode.HARDWARE:
-            for m in self._p.mount_devices:
-                self._client.sync_radec(ra_h, dec_deg, m)
 
         self.log_sig.emit(" Séquence terminée — guidage prêt")
         self.progress_sig.emit(100)

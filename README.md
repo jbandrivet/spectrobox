@@ -26,9 +26,7 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 > [!WARNING]
 > **Pas encore prêt pour le ciel.** En mode « Matériel réel », l'appli ne lit pas encore les images des caméras. Le spectre, le guidage et les photos restent simulés, même avec le vrai matériel branché.
 >
-> Le guidage enverrait donc de vraies impulsions à la monture, calculées sur des étoiles simulées. La séquence automatique fait aussi une synchronisation de la monture (SYNC) après une attente trop courte du GoTo.
->
-> **N'utilisez ni le guidage ni la séquence automatique sur une vraie monture pour l'instant.**
+> Depuis la version 1.2.1, en « Matériel réel », **LANCER** fait seulement le GoTo : il attend que la monture soit arrivée, vérifie sa position, puis s'arrête. Il ne synchronise jamais la monture et n'envoie aucune impulsion de guidage tant que les images des caméras ne sont pas lues. Le bouton **ARRÊT** arrête aussi la monture.
 >
 > Le mode Simulation fonctionne entièrement. La découverte et la connexion INDI d'une vraie caméra ZWO ASI178MM ont été essayées et marchent.
 
@@ -71,7 +69,13 @@ Quand la SpectroBox est reliée à Internet, elle regarde au démarrage si une n
 
 Quand SpectroBox est à jour, le même bouton cherche les mises à jour de Linux (Raspberry Pi OS) et propose de les installer, puis de redémarrer si besoin.
 
-- La première fois, sur une carte faite avant la version 1.2.0, il demande le mot de passe du compte `spectrobox`, une seule fois. Il installe alors une petite commande (`/usr/local/sbin/spectrobox-maj-systeme`) et une règle sudo qui permet de la lancer sans mot de passe, avec trois mots seulement : `version`, `verifier`, `installer`. Le compte n'a aucun autre droit de plus. Les cartes faites avec le script à partir de la version 1.2.0 l'ont déjà.
+- L'appli ne demande jamais de mot de passe (sur le terrain, il n'y a pas de clavier). Elle passe par une petite commande (`/usr/local/sbin/spectrobox-maj-systeme`) et une règle sudo qui permet de la lancer sans mot de passe, avec trois mots seulement : `version`, `verifier`, `installer`. Le compte n'a aucun autre droit de plus. Les cartes faites avec le script à partir de la version 1.2.0 l'ont déjà.
+- Sur une carte plus ancienne, on l'active une seule fois depuis un PC du même réseau :
+
+  ```bash
+  ssh spectrobox@spectrobox.local
+  sudo /opt/spectrobox-env/bin/python /home/spectrobox/mise_a_jour.py --activer-linux
+  ```
 - Jamais automatiquement, et refusé pendant une acquisition.
 - Le détail de chaque mise à jour de Linux est dans `/var/log/spectrobox-maj-systeme.log`.
 

@@ -68,7 +68,7 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDial,
     QDialog, QDoubleSpinBox, QFileDialog, QGraphicsRectItem, QGridLayout,
-    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QProgressBar, QProgressDialog, QPushButton, QSpinBox, QStackedWidget, QStatusBar,
     QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
@@ -438,10 +438,9 @@ class LinuxWorker(QThread):
     progres = pyqtSignal(int, int)
     installe = pyqtSignal(bool, str)               # redémarrage demandé, erreur
 
-    def __init__(self, action: str, mot_de_passe: str = "", total: int = 0, parent=None) -> None:
+    def __init__(self, action: str, total: int = 0, parent=None) -> None:
         super().__init__(parent)
         self.action = action
-        self._mdp = mot_de_passe
         self.total = total
 
     def run(self) -> None:
@@ -451,9 +450,6 @@ class LinuxWorker(QThread):
                                                       progres=self.progres.emit)
                 self.installe.emit(redem, "")
                 return
-            if self.action == "activer":
-                mdp, self._mdp = self._mdp, ""
-                mise_a_jour.activer_systeme(mdp)
             etat = mise_a_jour.etat_systeme()
             if etat != "pret":
                 self.verifie.emit(etat, [], False, "")
@@ -715,7 +711,8 @@ class SpectroBox(QMainWindow):
 
     def _install_tooltips(self) -> None:
         """Rend découvrables les raccourcis et le rôle des commandes clés."""
-        self.btn_go.setToolTip("Lancer la séquence GOTO + centrage + guidage (Ctrl+G)")
+        self.btn_go.setToolTip("Simulation : GoTo, centrage et guidage. Matériel réel : GoTo seulement, "
+                               "jusqu'à l'arrivée de la monture (les caméras ne sont pas encore lues) (Ctrl+G)")
         self.btn_stop.setToolTip("Arrêter séquence, guidage et autofocus (Échap)")
         self.btn_af.setToolTip("Autofocus par balayage + fit parabolique (Ctrl+F)")
         self.btn_mode.setToolTip(
@@ -2520,12 +2517,11 @@ class SpectroBox(QMainWindow):
             return
         self._lancer_linux("verifier")
 
-    def _lancer_linux(self, action: str, mot_de_passe: str = "") -> None:
-        texte = ("Activation des mises à jour de Linux…" if action == "activer"
-                 else "Recherche des mises à jour de Linux (une minute environ)…")
+    def _lancer_linux(self, action: str) -> None:
+        texte = "Recherche des mises à jour de Linux (une minute environ)…"
         self._linux_dialog = self._attente("Mise à jour", texte)
         self.btn_maj.setEnabled(False)
-        w = LinuxWorker(action, mot_de_passe, parent=self)
+        w = LinuxWorker(action, parent=self)
         w.verifie.connect(self._on_linux_verifie)
         self._linux_worker = w
         w.start()
@@ -2539,21 +2535,14 @@ class SpectroBox(QMainWindow):
             QMessageBox.warning(self, "Mise à jour", f"{appli}\n\nLinux : {erreur}")
             return
         if etat in ("absent", "ancien"):
-            debut = ("Les mises à jour de Linux ne sont pas encore activées sur cette SpectroBox."
-                     if etat == "absent" else
-                     "Les mises à jour de Linux doivent être réactivées (nouvelle version de SpectroBox).")
-            rep = QMessageBox.question(
+            # Jamais de mot de passe demandé ici : sur le terrain, il n'y a pas de clavier.
+            QMessageBox.information(
                 self, "Mise à jour",
-                f"{appli}\n\n{debut}\nIl faut une seule fois le mot de passe du compte « spectrobox ». "
-                "Ensuite, SpectroBox aura le droit de mettre Linux à jour, et rien d'autre.\n\n"
-                "Les activer maintenant ?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            if rep != QMessageBox.StandardButton.Yes:
-                return
-            mdp, ok = QInputDialog.getText(self, "Mises à jour de Linux", "Mot de passe du compte « spectrobox » :",
-                                           QLineEdit.EchoMode.Password)
-            if ok and mdp:
-                self._lancer_linux("activer", mdp)
+                f"{appli}\n\nLes mises à jour de Linux ne sont pas activées sur cette carte "
+                "(faite avant la version 1.2.0).\n"
+                "Elles s'activent une seule fois depuis un PC du même réseau :\n"
+                "  ssh spectrobox@spectrobox.local\n"
+                "  sudo /opt/spectrobox-env/bin/python /home/spectrobox/mise_a_jour.py --activer-linux")
             return
         if not paquets:
             texte = f"{appli}\nLinux est à jour aussi."
@@ -2877,8 +2866,10 @@ class SpectroBox(QMainWindow):
 
     def _on_sequence_finished(self, ok: bool) -> None:
         # Réactiver le bouton LANCER (bug corrigé)
-        if not ok:
+        guidage = self.guider is not None and self.guider.isRunning()
+        if not guidage:
             self.btn_go.setEnabled(self.mode() is AppMode.SIMULATION or self.client.connected)
+        if not ok:
             pi_hw.beep(0.8, 1)  # Un bip long pour signaler une erreur ou annulation de séquence
         else:
             pi_hw.beep(0.4, 1)  # Un bip moyen pour signaler le succès de la séquence

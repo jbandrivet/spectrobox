@@ -331,6 +331,23 @@ def activer_systeme(mot_de_passe: str) -> None:
         raise ErreurMaj("La commande a été installée mais ne répond pas comme prévu.")
 
 
+def activer_systeme_root(utilisateur: str) -> None:
+    """Même installation, lancée par root (par exemple « sudo … mise_a_jour.py --activer-linux » en SSH)."""
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]*", utilisateur):
+        raise ErreurMaj(f"Nom de compte inattendu : {utilisateur}")
+    with tempfile.TemporaryDirectory(prefix="spectrobox-linux-") as tmp:
+        script = Path(tmp) / "commande"
+        regle = Path(tmp) / "regle"
+        script.write_text(SCRIPT_SYSTEME, encoding="utf-8")
+        regle.write_text(regle_sudo(utilisateur), encoding="utf-8")
+        r = subprocess.run(["/bin/sh", "-c", 'set -e; visudo -cqf "$2"; '
+                            f'install -o root -g root -m 755 "$1" {COMMANDE_SYSTEME}; '
+                            f'install -o root -g root -m 440 "$2" {REGLE_SUDO}', "sh", str(script), str(regle)],
+                           capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise ErreurMaj(f"Activation impossible : {r.stderr.strip()[-300:] or r.returncode}")
+
+
 def verifier_systeme() -> Tuple[list, bool]:
     """Cherche les mises à jour de Linux. Renvoie (paquets à mettre à jour, redémarrage déjà demandé)."""
     try:
@@ -378,3 +395,23 @@ def installer_systeme(total: int, ligne: Optional[Callable[[str], None]] = None,
         raise ErreurMaj("Les mises à jour de Linux n'ont pas toutes été installées.\n"
                         + "\n".join(dernieres) + f"\n\nLe détail est dans {JOURNAL_SYSTEME}.")
     return redemarrage
+
+
+if __name__ == "__main__":
+    # Activation des mises à jour de Linux sur une carte faite avant la version 1.2.0, depuis un PC :
+    #   ssh spectrobox@spectrobox.local
+    #   sudo /opt/spectrobox-env/bin/python /home/spectrobox/mise_a_jour.py --activer-linux
+    if sys.argv[1:] == ["--activer-linux"]:
+        try:
+            if os.geteuid() == 0:
+                activer_systeme_root(os.environ.get("SUDO_USER") or "spectrobox")
+            else:
+                import getpass
+                activer_systeme(getpass.getpass("Mot de passe du compte : "))
+        except ErreurMaj as e:
+            print(e, file=sys.stderr)
+            sys.exit(1)
+        print("Mises à jour de Linux activées : le bouton « Mise à jour » de SpectroBox s'en occupe désormais.")
+    else:
+        print("usage : mise_a_jour.py --activer-linux", file=sys.stderr)
+        sys.exit(64)
