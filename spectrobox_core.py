@@ -47,6 +47,7 @@ from __future__ import annotations
 # ─────────────────────────────────────────────
 # 1. STANDARD LIBRARY
 # ─────────────────────────────────────────────
+import glob
 import json
 import logging
 import os
@@ -649,6 +650,26 @@ focus_state = FocusState()
 IMAGES_CAMERAS_LUES = False
 
 
+# Ports série où peuvent être branchées les montures (Teensy, Arduino,
+# adaptateurs USB). Les liens de /dev/serial/by-id gardent leur nom d'un
+# démarrage à l'autre, on les préfère.
+MOTIFS_PORTS_SERIE = ("/dev/serial/by-id/*", "/dev/ttyACM*", "/dev/ttyUSB*")
+
+
+def ports_serie_detectes() -> List[str]:
+    """Ports série présents sur la machine, un seul chemin par appareil."""
+    vus: Set[str] = set()
+    ports: List[str] = []
+    for motif in MOTIFS_PORTS_SERIE:
+        for chemin in sorted(glob.glob(motif)):
+            reel = os.path.realpath(chemin)
+            if reel in vus or not os.path.exists(reel):
+                continue
+            vus.add(reel)
+            ports.append(chemin)
+    return ports
+
+
 class MasterIndiClient:
     """Client INDI minimal envoyant du XML sur la socket 7624."""
 
@@ -660,6 +681,8 @@ class MasterIndiClient:
         self.device_drivers: Dict[str, str] = {}  # device_name -> driver_exec (e.g. "ZWO CCD ASI178MM" -> "indi_asi_ccd")
         # monture -> (état de EQUATORIAL_EOD_COORD : Idle / Ok / Busy / Alert, AD h, Déc °)
         self.mount_coords: Dict[str, Tuple[str, float, float]] = {}
+        # appareil -> port série annoncé par son pilote (DEVICE_PORT)
+        self.device_ports: Dict[str, str] = {}
         self._listener_thread: Optional[threading.Thread] = None
 
     @property
@@ -801,6 +824,10 @@ class MasterIndiClient:
                         if child.tag in ("defText", "oneText") and child.get("name") == "DRIVER_EXEC":
                             driver_exec = (child.text or "").strip()
                             self.device_drivers[device] = driver_exec
+                elif name == "DEVICE_PORT":
+                    for child in elem:
+                        if child.tag in ("defText", "oneText") and child.get("name") == "PORT":
+                            self.device_ports[device] = (child.text or "").strip()
 
         target = IndiStreamTarget(handle_element)
         parser = ET.XMLParser(target=target)
@@ -846,6 +873,15 @@ class MasterIndiClient:
             f'<oneSwitch name="CONNECT">On</oneSwitch>'
             f'</newSwitchVector>'
         )
+
+    def set_device_port(self, device: str, port: str) -> None:
+        from xml.sax.saxutils import escape
+        self._send(
+            f'<newTextVector device="{device}" name="DEVICE_PORT">'
+            f'<oneText name="PORT">{escape(port)}</oneText>'
+            f'</newTextVector>'
+        )
+        self.device_ports[device] = port
 
     def move_focus_absolute(self, position: int, device: str) -> None:
         self._send(

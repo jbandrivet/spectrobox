@@ -2672,13 +2672,14 @@ class SpectroBox(QMainWindow):
         QTimer.singleShot(1500, self._send_connect_commands)
 
     def _send_connect_commands(self) -> None:
+        self._port_absent_signale = False
         self._refresh_discovered_devices()
         for role, d in self.devices.items():
             if not d["active"].isChecked():
                 continue
             device_name = self._resolve_device_name(role)
             if device_name:
-                self.client.connect_device(device_name)
+                self._connecter_appareil(device_name)
                 self._set_led(d["led"], "busy")
 
         # Lancer la surveillance périodique de l'état réel de connexion
@@ -2686,6 +2687,30 @@ class SpectroBox(QMainWindow):
         self._connection_timer = QTimer(self)
         self._connection_timer.timeout.connect(self._check_devices_connected)
         self._connection_timer.start(500)
+
+    def _connecter_appareil(self, device_name: str) -> None:
+        """Envoie CONNECT, après avoir donné au pilote un port série qui existe.
+
+        Les pilotes série INDI démarrent sur /dev/ttyUSB0, et leur recherche
+        automatique ne se lance que s'ils voient au moins deux ports : avec un
+        Teensy seul (/dev/ttyACM0), la monture ne se connectait jamais.
+        """
+        port = self.client.device_ports.get(device_name)
+        if port and not os.path.exists(port):
+            pris = {
+                os.path.realpath(p)
+                for d, p in self.client.device_ports.items()
+                if d != device_name and p and os.path.exists(p)
+            }
+            libres = [p for p in ports_serie_detectes() if os.path.realpath(p) not in pris]
+            if libres:
+                self.client.set_device_port(device_name, libres[0])
+                self._log(f" {device_name} : pas de port {port}, essai sur {libres[0]}")
+            elif not getattr(self, "_port_absent_signale", False):
+                self._port_absent_signale = True
+                self._log(f" {device_name} : aucun port série libre trouvé (câble USB branché ?)",
+                          logging.WARNING)
+        self.client.connect_device(device_name)
 
     def _check_devices_connected(self) -> None:
         self._connection_check_count += 1
@@ -2717,7 +2742,7 @@ class SpectroBox(QMainWindow):
                 # si l'équipement s'est annoncé après le 1er envoi (caméras
                 # USB lentes), la commande initiale visait un ancien nom.
                 if device_name and self._connection_check_count % 4 == 0:
-                    self.client.connect_device(device_name)
+                    self._connecter_appareil(device_name)
 
         # Timeout après 20 secondes (40 itérations de 500ms) ou si tout est
         # connecté — les caméras USB (ZWO…) peuvent être lentes à s'annoncer
