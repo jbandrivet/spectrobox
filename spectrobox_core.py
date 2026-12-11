@@ -475,14 +475,63 @@ def apply_win95_palette(app, name: str) -> None:
     for role in (R.WindowText, R.Text, R.ButtonText):
         pal.setColor(QPalette.ColorGroup.Disabled, role, QColor(c["text_off"]))
     app.setPalette(pal)
+    if _STYLE95 is not None:
+        _STYLE95.rouge = c is WIN95_COLORS["rouge"]
+
+
+_STYLE95 = None   # gardé ici : le style doit vivre aussi longtemps que l'appli
+
+
+def _icone_rouge(icone):
+    """La même icône en rouge (clarté gardée) : la nuit, rien de bleu ni de jaune."""
+    from PyQt6.QtGui import QIcon, QImage, QPixmap
+    sortie = QIcon()
+    for cote in (16, 22, 24, 32, 48, 64):
+        pm = icone.pixmap(cote, cote)
+        if pm.isNull():
+            continue
+        img = pm.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+        h, w, ligne = img.height(), img.width(), img.bytesPerLine()
+        tampon = img.bits()
+        tampon.setsize(img.sizeInBytes())
+        px = np.frombuffer(tampon, dtype=np.uint8).reshape(h, ligne)[:, : w * 4].reshape(h, w, 4).copy()
+        b, g, r = px[..., 0].astype(np.float32), px[..., 1].astype(np.float32), px[..., 2].astype(np.float32)
+        clarte = 0.3 * r + 0.59 * g + 0.11 * b
+        px[..., 2] = np.clip(90 + 0.65 * clarte, 0, 255).astype(np.uint8)
+        px[..., 1] = 0
+        px[..., 0] = 0
+        neuve = QImage(px.tobytes(), w, h, w * 4, QImage.Format.Format_ARGB32).copy()
+        sortie.addPixmap(QPixmap.fromImage(neuve))
+    return sortie if not sortie.isNull() else icone
 
 
 def apply_win95_base(app) -> None:
-    """Style Qt « Windows » (dessin de Windows 95) sous la feuille de style."""
-    from PyQt6.QtWidgets import QStyleFactory
-    style = QStyleFactory.create("Windows")
-    if style is not None:
-        app.setStyle(style)
+    """Style Qt « Windows » (dessin de Windows 95) sous la feuille de style.
+
+    La nuit, ses icônes (messages, dossiers…) sont redessinées en rouge.
+    """
+    global _STYLE95
+    from PyQt6.QtWidgets import QProxyStyle, QStyleFactory
+
+    class Style95(QProxyStyle):
+        def __init__(self, base) -> None:
+            super().__init__(base)
+            self.rouge = False
+            self._cache = {}
+
+        def standardIcon(self, quoi, option=None, widget=None):
+            icone = super().standardIcon(quoi, option, widget)
+            if not self.rouge:
+                return icone
+            cle = int(quoi.value) if hasattr(quoi, "value") else int(quoi)
+            if cle not in self._cache:
+                self._cache[cle] = _icone_rouge(icone)
+            return self._cache[cle]
+
+    base = QStyleFactory.create("Windows")
+    if base is not None:
+        _STYLE95 = Style95(base)
+        app.setStyle(_STYLE95)
 
 
 # ─────────────────────────────────────────────

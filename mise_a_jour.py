@@ -210,3 +210,171 @@ def relancer() -> None:
     """Remplace le programme en cours par une nouvelle copie de main.py (même processus, même écran)."""
     main = str(dossier_appli() / "main.py")
     os.execv(sys.executable, [sys.executable, main] + sys.argv[1:])
+
+
+# ─────────────────────────────────────────────
+# MISES À JOUR DE LINUX (Raspberry Pi OS)
+# ─────────────────────────────────────────────
+# L'appli tourne sous le compte spectrobox, sans droits. Une petite commande, installée une seule
+# fois par root avec le mot de passe du compte, lance apt-get ; une règle sudo permet ensuite de
+# la lancer sans mot de passe, avec ces trois mots seulement : version, verifier, installer.
+COMMANDE_SYSTEME = "/usr/local/sbin/spectrobox-maj-systeme"
+REGLE_SUDO = "/etc/sudoers.d/spectrobox-maj-systeme"
+JOURNAL_SYSTEME = "/var/log/spectrobox-maj-systeme.log"
+VERSION_SCRIPT_SYSTEME = "1"
+SCRIPT_SYSTEME = r"""#!/bin/bash
+# SpectroBox : mises à jour de Linux (Raspberry Pi OS).
+# Installé par l'appli SpectroBox (avec le mot de passe du compte), lancé ensuite par sudo
+# sans mot de passe, avec un seul mot : version, verifier ou installer.
+set -u -o pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+JOURNAL=/var/log/spectrobox-maj-systeme.log
+APT=(apt-get -q -o DPkg::Lock::Timeout=300)
+case "${1:-}" in
+    version)
+        echo 1
+        ;;
+    verifier)
+        echo "=== $(date '+%F %T') recherche" >>"$JOURNAL"
+        if ! "${APT[@]}" update >>"$JOURNAL" 2>&1; then
+            tail -n 5 "$JOURNAL"
+            exit 2
+        fi
+        if ! "${APT[@]}" -s full-upgrade 2>>"$JOURNAL" | awk '/^Inst /{print "PAQUET " $2}'; then
+            tail -n 5 "$JOURNAL"
+            exit 3
+        fi
+        if [ -e /run/reboot-required ]; then echo REDEMARRAGE; fi
+        ;;
+    installer)
+        echo "=== $(date '+%F %T') installation" >>"$JOURNAL"
+        "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+            full-upgrade 2>&1 | tee -a "$JOURNAL"
+        code=$?
+        "${APT[@]}" clean >>"$JOURNAL" 2>&1 || true
+        if [ -e /run/reboot-required ]; then echo REDEMARRAGE; fi
+        exit "$code"
+        ;;
+    *)
+        echo "usage : $0 version|verifier|installer" >&2
+        exit 64
+        ;;
+esac
+"""
+# Paquets qui demandent de redémarrer la Pi après leur mise à jour
+_PAQUETS_REDEMARRAGE = ("linux-image", "linux-headers", "raspi-firmware", "raspberrypi-kernel",
+                        "raspberrypi-bootloader", "firmware-", "libc6", "systemd", "dbus", "udev",
+                        "libqt6", "python3-pyqt6", "python3.", "libpython3")
+
+
+def regle_sudo(utilisateur: str) -> str:
+    c = COMMANDE_SYSTEME
+    return f"{utilisateur} ALL=(root) NOPASSWD: {c} version, {c} verifier, {c} installer\n"
+
+
+def linux_gerable() -> bool:
+    """Les mises à jour de Linux ne se font que sur la SpectroBox (Raspberry Pi), pas sur un PC."""
+    if copie_git():
+        return False
+    try:
+        modele = Path("/proc/device-tree/model").read_text(errors="ignore")
+    except OSError:
+        return False
+    return "Raspberry Pi" in modele and shutil.which("apt-get") is not None and shutil.which("sudo") is not None
+
+
+def etat_systeme() -> str:
+    """« pret », « absent » (pas encore activé) ou « ancien » (commande d'une ancienne version)."""
+    if not os.path.exists(COMMANDE_SYSTEME):
+        return "absent"
+    try:
+        r = subprocess.run(["sudo", "-n", COMMANDE_SYSTEME, "version"], capture_output=True, text=True,
+                           timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return "absent"
+    if r.returncode != 0:
+        return "absent"
+    return "pret" if r.stdout.strip() == VERSION_SCRIPT_SYSTEME else "ancien"
+
+
+def activer_systeme(mot_de_passe: str) -> None:
+    """Installe la commande et la règle sudo, avec le mot de passe du compte (une seule fois)."""
+    import getpass
+    utilisateur = getpass.getuser()
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]*", utilisateur):
+        raise ErreurMaj(f"Nom de compte inattendu : {utilisateur}")
+    with tempfile.TemporaryDirectory(prefix="spectrobox-linux-") as tmp:
+        script = Path(tmp) / "commande"
+        regle = Path(tmp) / "regle"
+        script.write_text(SCRIPT_SYSTEME, encoding="utf-8")
+        regle.write_text(regle_sudo(utilisateur), encoding="utf-8")
+        racine = ('set -e; visudo -cqf "$2"; '
+                  f'install -o root -g root -m 755 "$1" {COMMANDE_SYSTEME}; '
+                  f'install -o root -g root -m 440 "$2" {REGLE_SUDO}')
+        try:
+            r = subprocess.run(["sudo", "-S", "-k", "-p", "", "/bin/sh", "-c", racine, "sh", str(script), str(regle)],
+                               input=mot_de_passe + "\n", capture_output=True, text=True, timeout=120,
+                               env=dict(os.environ, LC_ALL="C"))
+        except FileNotFoundError:
+            raise ErreurMaj("La commande sudo manque sur cette machine.")
+        except subprocess.TimeoutExpired:
+            raise ErreurMaj("L'activation n'a pas répondu à temps.")
+    if r.returncode != 0:
+        err = r.stderr.strip()
+        if "incorrect" in err or "Sorry" in err or "Désolé" in err or "no password" in err:
+            raise ErreurMaj("Mot de passe refusé.")
+        if "not in the sudoers" in err or "n'apparaît pas dans le fichier sudoers" in err:
+            raise ErreurMaj("Ce compte n'a pas le droit d'administrer la machine (groupe sudo).")
+        raise ErreurMaj(f"Activation impossible : {err[-300:] or r.returncode}")
+    if etat_systeme() != "pret":
+        raise ErreurMaj("La commande a été installée mais ne répond pas comme prévu.")
+
+
+def verifier_systeme() -> Tuple[list, bool]:
+    """Cherche les mises à jour de Linux. Renvoie (paquets à mettre à jour, redémarrage déjà demandé)."""
+    try:
+        r = subprocess.run(["sudo", "-n", COMMANDE_SYSTEME, "verifier"], capture_output=True, text=True,
+                           timeout=900)
+    except subprocess.TimeoutExpired:
+        raise ErreurMaj("La recherche des mises à jour de Linux n'a pas répondu en 15 minutes.")
+    lignes = r.stdout.splitlines()
+    if r.returncode != 0:
+        detail = "\n".join((lignes + r.stderr.splitlines())[-5:])
+        raise ErreurMaj(f"La recherche des mises à jour de Linux a échoué.\n{detail}")
+    paquets = [ligne.split(None, 1)[1] for ligne in lignes if ligne.startswith("PAQUET ")]
+    return paquets, "REDEMARRAGE" in lignes
+
+
+def redemarrage_conseille(paquets: list) -> bool:
+    return any(p.startswith(_PAQUETS_REDEMARRAGE) for p in paquets)
+
+
+def installer_systeme(total: int, ligne: Optional[Callable[[str], None]] = None,
+                      progres: Optional[Callable[[int, int], None]] = None) -> bool:
+    """Installe les mises à jour de Linux. Renvoie True si Linux demande un redémarrage."""
+    p = subprocess.Popen(["sudo", "-n", COMMANDE_SYSTEME, "installer"], stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+    fait = 0
+    dernieres: list = []
+    redemarrage = False
+    assert p.stdout is not None
+    for brut in p.stdout:
+        texte = brut.rstrip()
+        if not texte:
+            continue
+        if texte == "REDEMARRAGE":
+            redemarrage = True
+            continue
+        dernieres = (dernieres + [texte])[-5:]
+        if texte.startswith(("Unpacking ", "Setting up ")):
+            fait += 1
+            if progres and total > 0:
+                progres(min(fait, 2 * total), 2 * total)
+        if ligne:
+            ligne(texte)
+    code = p.wait()
+    if code != 0:
+        raise ErreurMaj("Les mises à jour de Linux n'ont pas toutes été installées.\n"
+                        + "\n".join(dernieres) + f"\n\nLe détail est dans {JOURNAL_SYSTEME}.")
+    return redemarrage

@@ -68,7 +68,7 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDial,
     QDialog, QDoubleSpinBox, QFileDialog, QGraphicsRectItem, QGridLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QProgressBar, QProgressDialog, QPushButton, QSpinBox, QStackedWidget, QStatusBar,
     QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
@@ -431,6 +431,47 @@ class MajWorker(QThread):
             self.installe.emit("", f"Erreur inattendue : {e}")
 
 
+class LinuxWorker(QThread):
+    """Mises à jour de Linux (apt-get, par la commande installée une fois avec le mot de passe)."""
+    verifie = pyqtSignal(str, object, bool, str)   # état, paquets, redémarrage demandé, erreur
+    ligne = pyqtSignal(str)
+    progres = pyqtSignal(int, int)
+    installe = pyqtSignal(bool, str)               # redémarrage demandé, erreur
+
+    def __init__(self, action: str, mot_de_passe: str = "", total: int = 0, parent=None) -> None:
+        super().__init__(parent)
+        self.action = action
+        self._mdp = mot_de_passe
+        self.total = total
+
+    def run(self) -> None:
+        try:
+            if self.action == "installer":
+                redem = mise_a_jour.installer_systeme(self.total, ligne=self.ligne.emit,
+                                                      progres=self.progres.emit)
+                self.installe.emit(redem, "")
+                return
+            if self.action == "activer":
+                mdp, self._mdp = self._mdp, ""
+                mise_a_jour.activer_systeme(mdp)
+            etat = mise_a_jour.etat_systeme()
+            if etat != "pret":
+                self.verifie.emit(etat, [], False, "")
+                return
+            paquets, redem = mise_a_jour.verifier_systeme()
+            self.verifie.emit("pret", paquets, redem, "")
+        except mise_a_jour.ErreurMaj as e:
+            if self.action == "installer":
+                self.installe.emit(False, str(e))
+            else:
+                self.verifie.emit("erreur", [], False, str(e))
+        except Exception as e:
+            if self.action == "installer":
+                self.installe.emit(False, f"Erreur inattendue : {e}")
+            else:
+                self.verifie.emit("erreur", [], False, f"Erreur inattendue : {e}")
+
+
 class SpectroBox(QMainWindow):
     """Fenêtre principale — orchestre backend, threads et widgets."""
 
@@ -606,6 +647,8 @@ class SpectroBox(QMainWindow):
         self._maj_tag = ""
         self._maj_notes = ""
         self._maj_worker = None
+        self._linux_worker = None
+        self._linux_paquets: list = []
 
         # Boutons système
         self.btn_reboot = QPushButton("Redémarrer")
@@ -2379,7 +2422,7 @@ class SpectroBox(QMainWindow):
                 "Pas d'accès à Internet.\n\nPour les mises à jour, branchez la SpectroBox sur votre box "
                 f"avec un câble réseau, puis réessayez.\n\n(Détail : {erreur})")
         elif not nouvelle:
-            QMessageBox.information(self, "Mise à jour", f"SpectroBox est à jour (version {locale}).")
+            self._maj_linux(locale)
         else:
             self._proposer_maj()
 
@@ -2456,6 +2499,128 @@ class SpectroBox(QMainWindow):
         QMessageBox.information(self, "Mise à jour", f"Version {version} installée.\nSpectroBox redémarre.")
         self._redemarrer_appli()
 
+    # ----------------------------------------------------------- mises à jour de Linux
+    def _attente(self, titre: str, texte: str) -> QProgressDialog:
+        dlg = QProgressDialog(texte, "", 0, 0, self)
+        dlg.setWindowTitle(titre)
+        dlg.setCancelButton(None)
+        dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dlg.setMinimumDuration(0)
+        dlg.setMinimumWidth(520)
+        dlg.show()
+        return dlg
+
+    def _maj_linux(self, locale: str) -> None:
+        """Après « SpectroBox est à jour » : les mises à jour de Linux (seulement sur la Pi)."""
+        self._maj_locale = locale
+        if not mise_a_jour.linux_gerable():
+            QMessageBox.information(self, "Mise à jour", f"SpectroBox est à jour (version {locale}).")
+            return
+        if self._linux_worker is not None and self._linux_worker.isRunning():
+            return
+        self._lancer_linux("verifier")
+
+    def _lancer_linux(self, action: str, mot_de_passe: str = "") -> None:
+        texte = ("Activation des mises à jour de Linux…" if action == "activer"
+                 else "Recherche des mises à jour de Linux (une minute environ)…")
+        self._linux_dialog = self._attente("Mise à jour", texte)
+        self.btn_maj.setEnabled(False)
+        w = LinuxWorker(action, mot_de_passe, parent=self)
+        w.verifie.connect(self._on_linux_verifie)
+        self._linux_worker = w
+        w.start()
+
+    def _on_linux_verifie(self, etat: str, paquets: list, redem: bool, erreur: str) -> None:
+        self._linux_dialog.close()
+        self.btn_maj.setEnabled(True)
+        appli = f"SpectroBox est à jour (version {self._maj_locale})."
+        if etat == "erreur":
+            self._log(f" Mises à jour de Linux : {erreur}", logging.ERROR)
+            QMessageBox.warning(self, "Mise à jour", f"{appli}\n\nLinux : {erreur}")
+            return
+        if etat in ("absent", "ancien"):
+            debut = ("Les mises à jour de Linux ne sont pas encore activées sur cette SpectroBox."
+                     if etat == "absent" else
+                     "Les mises à jour de Linux doivent être réactivées (nouvelle version de SpectroBox).")
+            rep = QMessageBox.question(
+                self, "Mise à jour",
+                f"{appli}\n\n{debut}\nIl faut une seule fois le mot de passe du compte « spectrobox ». "
+                "Ensuite, SpectroBox aura le droit de mettre Linux à jour, et rien d'autre.\n\n"
+                "Les activer maintenant ?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if rep != QMessageBox.StandardButton.Yes:
+                return
+            mdp, ok = QInputDialog.getText(self, "Mises à jour de Linux", "Mot de passe du compte « spectrobox » :",
+                                           QLineEdit.EchoMode.Password)
+            if ok and mdp:
+                self._lancer_linux("activer", mdp)
+            return
+        if not paquets:
+            texte = f"{appli}\nLinux est à jour aussi."
+            if redem:
+                texte += "\n\nLinux demande encore un redémarrage depuis la dernière mise à jour."
+            QMessageBox.information(self, "Mise à jour", texte)
+            return
+        self._linux_paquets = list(paquets)
+        noms = ", ".join(paquets[:25]) + (" …" if len(paquets) > 25 else "")
+        rep = QMessageBox.question(
+            self, "Mise à jour",
+            f"{appli}\n\nLinux : {len(paquets)} mise(s) à jour à installer :\n{noms}\n\n"
+            "Les installer maintenant ? Cela prend de quelques minutes à une demi-heure.\n"
+            "N'éteignez pas la SpectroBox pendant l'installation.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if rep == QMessageBox.StandardButton.Yes:
+            self._installer_linux()
+
+    def _installer_linux(self) -> None:
+        if self._occupe():
+            QMessageBox.warning(self, "Mise à jour",
+                                "Une acquisition est en cours. Arrêtez-la avant de mettre Linux à jour.")
+            return
+        total = len(self._linux_paquets)
+        dlg = self._attente("Mise à jour de Linux",
+                            f"Installation de {total} mise(s) à jour de Linux…\nN'éteignez pas la SpectroBox.")
+        dlg.setRange(0, 2 * total)
+        dlg.setValue(0)
+        self._linux_dialog = dlg
+        self.btn_maj.setEnabled(False)
+        self._log(f" Installation de {total} mise(s) à jour de Linux")
+        w = LinuxWorker("installer", total=total, parent=self)
+        w.ligne.connect(self._on_linux_ligne)
+        w.progres.connect(self._on_linux_progres)
+        w.installe.connect(self._on_linux_installe)
+        self._linux_worker = w
+        w.start()
+
+    def _on_linux_ligne(self, texte: str) -> None:
+        total = len(self._linux_paquets)
+        if len(texte) > 70:
+            texte = texte[:70] + "…"
+        self._linux_dialog.setLabelText(f"Installation de {total} mise(s) à jour de Linux…\n"
+                                        f"N'éteignez pas la SpectroBox.\n\n{texte}")
+
+    def _on_linux_progres(self, fait: int, total: int) -> None:
+        self._linux_dialog.setRange(0, total)
+        self._linux_dialog.setValue(fait)
+
+    def _on_linux_installe(self, redem: bool, erreur: str) -> None:
+        self._linux_dialog.close()
+        self.btn_maj.setEnabled(True)
+        if erreur:
+            self._log(f" Mises à jour de Linux : {erreur}", logging.ERROR)
+            QMessageBox.critical(self, "Mise à jour de Linux", erreur)
+            return
+        self._log(" Mises à jour de Linux installées")
+        conseil = redem or mise_a_jour.redemarrage_conseille(self._linux_paquets)
+        texte = ("Mises à jour de Linux installées.\n\n"
+                 + ("Il faut redémarrer la SpectroBox pour les utiliser. " if conseil else
+                    "Un redémarrage n'est pas indispensable. ")
+                 + "Redémarrer maintenant ?")
+        rep = QMessageBox.question(self, "Mise à jour de Linux", texte,
+                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if rep == QMessageBox.StandardButton.Yes:
+            self._redemarrer_systeme()
+
     def _redemarrer_appli(self) -> None:
         """Relance l'appli sur place. os.execv saute les fonctions atexit : on les appelle ici."""
         self._save_settings()
@@ -2475,14 +2640,19 @@ class SpectroBox(QMainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if reply == QMessageBox.StandardButton.Yes:
-            self._log(" Redémarrage du système...")
+            self._redemarrer_systeme()
+
+    def _redemarrer_systeme(self) -> None:
+        self._log(" Redémarrage du système...")
+        self._save_settings()
+        self.settings.sync()
+        try:
+            subprocess.run(["systemctl", "reboot"], check=True)
+        except Exception:
             try:
-                subprocess.run(["systemctl", "reboot"], check=True)
+                subprocess.run(["reboot"], check=True)
             except Exception:
-                try:
-                    subprocess.run(["reboot"], check=True)
-                except Exception:
-                    subprocess.run(["sudo", "reboot"])
+                subprocess.run(["sudo", "reboot"])
 
     def _confirm_shutdown(self) -> None:
         reply = QMessageBox.question(

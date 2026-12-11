@@ -302,6 +302,22 @@ for f in spectrobox_core.py spectrobox_ui.py main.py mise_a_jour.py catalogue.js
 done
 chmod 644 "$MNT_ROOT"/home/spectrobox/*.py "$MNT_ROOT/home/spectrobox/catalogue.json"
 
+# Mises à jour de Linux depuis l'appli : commande apt-get + règle sudo limitée à ses trois mots
+# (le texte vient de mise_a_jour.py, comme quand l'appli les installe elle-même)
+python3 - "$SRC_DIR" "$MNT_ROOT" << 'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import mise_a_jour as m
+racine = sys.argv[2]
+open(racine + m.COMMANDE_SYSTEME, "w", encoding="utf-8").write(m.SCRIPT_SYSTEME)
+open(racine + m.REGLE_SUDO, "w", encoding="utf-8").write(m.regle_sudo("spectrobox"))
+EOF
+chown root:root "$MNT_ROOT/usr/local/sbin/spectrobox-maj-systeme" "$MNT_ROOT/etc/sudoers.d/spectrobox-maj-systeme"
+chmod 755 "$MNT_ROOT/usr/local/sbin/spectrobox-maj-systeme"
+chmod 440 "$MNT_ROOT/etc/sudoers.d/spectrobox-maj-systeme"
+chroot "$MNT_ROOT" visudo -cqf /etc/sudoers.d/spectrobox-maj-systeme \
+    || { echo "❌ Règle sudo des mises à jour de Linux refusée par visudo"; exit 1; }
+
 # Autologin getty@tty1
 mkdir -p "$MNT_ROOT/etc/systemd/system/getty@tty1.service.d"
 cat << 'EOF' > "$MNT_ROOT/etc/systemd/system/getty@tty1.service.d/autologin.conf"

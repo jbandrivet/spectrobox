@@ -67,6 +67,14 @@ Quand la SpectroBox est reliée à Internet, elle regarde au démarrage si une n
 - L'ancienne version est gardée. Si la nouvelle plante deux démarrages de suite, la SpectroBox remet l'ancienne toute seule et le signale.
 - Seuls les fichiers de l'appli sont remplacés : les réglages et les images restent.
 
+### Linux aussi
+
+Quand SpectroBox est à jour, le même bouton cherche les mises à jour de Linux (Raspberry Pi OS) et propose de les installer, puis de redémarrer si besoin.
+
+- La première fois, sur une carte faite avant la version 1.2.0, il demande le mot de passe du compte `spectrobox`, une seule fois. Il installe alors une petite commande (`/usr/local/sbin/spectrobox-maj-systeme`) et une règle sudo qui permet de la lancer sans mot de passe, avec trois mots seulement : `version`, `verifier`, `installer`. Le compte n'a aucun autre droit de plus. Les cartes faites avec le script à partir de la version 1.2.0 l'ont déjà.
+- Jamais automatiquement, et refusé pendant une acquisition.
+- Le détail de chaque mise à jour de Linux est dans `/var/log/spectrobox-maj-systeme.log`.
+
 Pour avoir Internet, branchez la SpectroBox sur votre box avec un câble réseau : son Wi-Fi sert à s'y connecter depuis une tablette, pas à aller sur Internet.
 
 Sur un PC où SpectroBox a été récupéré avec `git clone`, la mise à jour se fait avec `git pull`.
