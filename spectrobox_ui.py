@@ -420,7 +420,8 @@ class SaisieCoordonnees(QDialog):
         nom_ligne = QHBoxLayout()
         nom_ligne.addWidget(QLabel("Nom (facultatif) :"))
         self.txt_nom = QLineEdit(nom)
-        self.txt_nom.setPlaceholderText("rempli tout seul si vide")
+        self.txt_nom.setPlaceholderText("rempli tout seul si vide (toucher pour écrire)")
+        self.txt_nom.installEventFilter(self)
         nom_ligne.addWidget(self.txt_nom, 1)
         lay.addLayout(nom_ligne)
 
@@ -475,6 +476,11 @@ class SaisieCoordonnees(QDialog):
     # Champ choisi au doigt (ou au clavier)
     def eventFilter(self, obj, event) -> bool:
         from PyQt6.QtCore import QEvent
+        if obj is getattr(self, "txt_nom", None) and event.type() == QEvent.Type.MouseButtonRelease:
+            dlg = SaisieTexte(self, "Nom de la cible", self.txt_nom.text())
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self.txt_nom.setText(dlg.texte())
+            return True
         if obj in self._champs and event.type() in (QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress):
             if obj is not self._actif:
                 self._actif = obj
@@ -557,6 +563,84 @@ class SaisieCoordonnees(QDialog):
     def _oublier(self) -> None:
         self.oublier = True
         self.accept()
+
+
+class SaisieTexte(QDialog):
+    """Texte tapé au doigt (la SpectroBox n'a pas de clavier) : lettres, chiffres, accents."""
+
+    LIGNES = ["1234567890", "AZERTYUIOP", "QSDFGHJKLM", "WXCVBN-'.+", "ÉÈÀÇ()/_"]
+
+    def __init__(self, parent, titre: str, texte: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(titre)
+        self.setModal(True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(6)
+        lbl = QLabel(titre)
+        lbl.setStyleSheet("font-size: 18px; font-weight: bold;")
+        lay.addWidget(lbl)
+        self.champ = QLineEdit(texte)
+        self.champ.setStyleSheet("font-size: 24px;")
+        self.champ.setMaxLength(40)
+        lay.addWidget(self.champ)
+        self._maj = False
+        self._touches: List[QPushButton] = []
+        for ligne in self.LIGNES:
+            h = QHBoxLayout()
+            h.setSpacing(4)
+            for t in ligne:
+                b = QPushButton(t)
+                b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                b.setMinimumSize(64, 56)
+                b.setStyleSheet("font-size: 20px;")
+                b.clicked.connect(lambda _c=False, b=b: self._ecrire(b.text()))
+                self._touches.append(b)
+                h.addWidget(b)
+            lay.addLayout(h)
+        bas = QHBoxLayout()
+        bas.setSpacing(4)
+        self.b_maj = QPushButton("abc")
+        self.b_maj.setToolTip("Majuscules ou minuscules")
+        espace = QPushButton("Espace")
+        effacer = QPushButton("⌫")
+        vider = QPushButton("Vider")
+        for b in (self.b_maj, espace, effacer, vider):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setMinimumHeight(56)
+        self.b_maj.clicked.connect(self._basculer)
+        espace.clicked.connect(lambda: self._ecrire(" "))
+        effacer.clicked.connect(self.champ.backspace)
+        vider.clicked.connect(self.champ.clear)
+        bas.addWidget(self.b_maj)
+        bas.addWidget(espace, 3)
+        bas.addWidget(effacer)
+        bas.addWidget(vider)
+        lay.addLayout(bas)
+        boutons = QHBoxLayout()
+        boutons.addStretch(1)
+        b_annuler = QPushButton("Annuler")
+        b_ok = QPushButton("OK")
+        for b in (b_annuler, b_ok):
+            b.setMinimumSize(150, 56)
+        b_annuler.clicked.connect(self.reject)
+        b_ok.clicked.connect(self.accept)
+        boutons.addWidget(b_annuler)
+        boutons.addWidget(b_ok)
+        lay.addLayout(boutons)
+        self._basculer()          # majuscules au départ (première lettre du nom) ; « abc » pour la suite
+
+    def _basculer(self) -> None:
+        self._maj = not self._maj
+        self.b_maj.setText("abc" if self._maj else "ABC")
+        for b in self._touches:
+            b.setText(b.text().upper() if self._maj else b.text().lower())
+
+    def _ecrire(self, t: str) -> None:
+        self.champ.insert(t)
+
+    def texte(self) -> str:
+        return self.champ.text().strip()
 
 
 class SaisieNumero(QDialog):
@@ -667,6 +751,10 @@ def _prechauffer_planetes() -> None:
     except Exception as exc:
         logging.getLogger(__name__).debug("Préchauffage des planètes : %s", exc)
 
+
+# Présent pendant une connexion automatique : s'il reste au démarrage suivant, la connexion
+# n'a pas abouti (redémarrage de la machine) et on ne la relance pas toute seule.
+DRAPEAU_CONNEXION_AUTO = Path.home() / ".spectrolab" / "connexion_auto_en_cours"
 
 NOMS_DISCIPLINE = {"spectro": "Spectro", "astrophoto": "Astrophoto", "photometry": "Photométrie"}
 
@@ -918,6 +1006,7 @@ class SpectroBox(QMainWindow):
         QTimer.singleShot(8000, lambda: threading.Thread(target=_prechauffer_planetes, daemon=True).start())
         self._install_shortcuts()
         self._load_settings()
+        self._maj_liste_profils()
         self.upd_coords()
         self._on_mode_toggled()
         # Appliquer la visibilité des onglets et la bonne page Science dès le lancement
@@ -1139,7 +1228,9 @@ class SpectroBox(QMainWindow):
         lay_hw = QVBoxLayout(page_hw)
         lay_hw.setContentsMargins(0, 0, 0, 0)
         lay_hw.setSpacing(6)
-        lay_hw.addWidget(self._group_hardware())
+        grp_hw = self._group_hardware()
+        lay_hw.addWidget(self._group_profils())
+        lay_hw.addWidget(grp_hw)
         lay_hw.addStretch()
 
         # Page 2 : Journal Système
@@ -1239,6 +1330,237 @@ class SpectroBox(QMainWindow):
                 w_.setVisible(False)
 
         return rail
+
+    # =======================================================================
+    # PROFILS DE MATÉRIEL
+    # =======================================================================
+
+    def _group_profils(self) -> QGroupBox:
+        box = QGroupBox("PROFIL DU MATÉRIEL")
+        lay = QVBoxLayout(box)
+        lay.setSpacing(6)
+        self.cb_profil = QComboBox()
+        self.cb_profil.setToolTip("Choisir un profil : le matériel est réglé et connecté tout seul")
+        self.cb_profil.activated.connect(lambda _i: self._choisir_profil(self.cb_profil.currentText()))
+        lay.addWidget(self.cb_profil)
+        boutons = QHBoxLayout()
+        self.btn_profil_nouveau = QPushButton("Nouveau")
+        self.btn_profil_nouveau.setToolTip("Créer un profil avec le matériel réglé en dessous")
+        self.btn_profil_enreg = QPushButton("Enregistrer")
+        self.btn_profil_enreg.setToolTip("Garder dans ce profil le matériel réglé en dessous")
+        self.btn_profil_renommer = QPushButton("Renommer")
+        self.btn_profil_suppr = QPushButton("Supprimer")
+        self.btn_profil_nouveau.clicked.connect(self._nouveau_profil)
+        self.btn_profil_enreg.clicked.connect(self._enregistrer_profil)
+        self.btn_profil_renommer.clicked.connect(self._renommer_profil)
+        self.btn_profil_suppr.clicked.connect(self._supprimer_profil)
+        for b in (self.btn_profil_nouveau, self.btn_profil_enreg, self.btn_profil_renommer, self.btn_profil_suppr):
+            boutons.addWidget(b)
+        lay.addLayout(boutons)
+        self.chk_profil_auto = QCheckBox("Connecter tout seul au démarrage")
+        self.chk_profil_auto.setToolTip("À l'allumage, le serveur INDI démarre et tout le matériel "
+                                        "de ce profil se connecte sans rien toucher")
+        self.chk_profil_auto.toggled.connect(self._profil_auto_change)
+        lay.addWidget(self.chk_profil_auto)
+        return box
+
+    def _profils(self) -> Dict[str, Dict]:
+        try:
+            d = json.loads(str(self.settings.value("profils", "{}")))
+            return {str(k): v for k, v in d.items() if isinstance(v, dict)}
+        except (ValueError, TypeError, AttributeError):
+            return {}
+
+    def _ecrire_profils(self, profils: Dict[str, Dict]) -> None:
+        self.settings.setValue("profils", json.dumps(profils, ensure_ascii=False))
+        self.settings.sync()
+
+    def _profil_actuel(self) -> str:
+        nom = str(self.settings.value(f"profil/{self.obs_mode}", "") or "")
+        return nom if nom in self._profils() else ""
+
+    def _materiel_actuel(self) -> Dict[str, Dict]:
+        return {role: {"active": d["active"].isChecked(),
+                       "driver": self._combo_driver_binary(d["driver"]),
+                       "device": d["device"].currentText().strip(),
+                       "categorie": d.get("category", "")}
+                for role, d in self.devices.items()}
+
+    def _maj_liste_profils(self) -> None:
+        profils = self._profils()
+        actuel = self._profil_actuel()
+        self.cb_profil.blockSignals(True)
+        self.cb_profil.clear()
+        if not profils:
+            self.cb_profil.addItem("(aucun profil : régler le matériel, puis Nouveau)")
+            self.cb_profil.model().item(0).setEnabled(False)
+        else:
+            self.cb_profil.addItems(sorted(profils, key=str.lower))
+            if actuel:
+                self.cb_profil.setCurrentText(actuel)
+            else:
+                self.cb_profil.setCurrentIndex(-1)
+                self.cb_profil.setPlaceholderText("(choisir un profil)")
+        self.cb_profil.blockSignals(False)
+        for b in (self.btn_profil_enreg, self.btn_profil_renommer, self.btn_profil_suppr):
+            b.setEnabled(bool(actuel))
+        self.chk_profil_auto.blockSignals(True)
+        self.chk_profil_auto.setChecked(bool(actuel and profils[actuel].get("auto")))
+        self.chk_profil_auto.setEnabled(bool(actuel))
+        self.chk_profil_auto.blockSignals(False)
+
+    def _appliquer_materiel(self, materiel: Dict[str, Dict]) -> None:
+        """Règle les lignes du matériel comme dans le profil."""
+        for role, m in materiel.items():
+            if role not in self.devices:
+                if role == "SPECTRO" or not m.get("categorie"):
+                    continue          # le spectrographe n'existe qu'en spectro
+                self._add_device_row(role, str(m["categorie"]))
+        for role, d in self.devices.items():
+            m = materiel.get(role)
+            if m is None:
+                d["active"].setChecked(False)
+                continue
+            d["active"].setChecked(bool(m.get("active")))
+            drv = str(m.get("driver", ""))
+            if drv:
+                i = d["driver"].findData(drv)
+                if i >= 0:
+                    d["driver"].setCurrentIndex(i)
+                else:
+                    d["driver"].setCurrentText(drv)
+            if m.get("device"):
+                d["device"].setCurrentText(str(m["device"]))
+        self._update_multi_device_selectors()
+        self.update_tab_visibilities()
+        self._noms_par_le_debut()
+
+    def _choisir_profil(self, nom: str) -> None:
+        profils = self._profils()
+        if nom not in profils:
+            return
+        if any(t is not None and t.isRunning() for t in (self.sequence, self.guider, self.autofocus)):
+            QMessageBox.information(self, "Profil", "Une séquence, un guidage ou un autofocus est en cours : "
+                                    "appuyer d'abord sur ARRÊT.")
+            self._maj_liste_profils()
+            return
+        self.settings.setValue(f"profil/{self.obs_mode}", nom)
+        self._appliquer_materiel(profils[nom].get("materiel", {}))
+        self._save_settings()
+        self._maj_liste_profils()
+        self._log(f" Profil « {nom} » choisi")
+        if self.mode() is AppMode.HARDWARE:
+            self._log(f" Profil « {nom} » : connexion de tout le matériel")
+            self._connect_devices()
+
+    def _nom_propose(self) -> str:
+        noms = [self._device_actif(r) for r in ("MONTURE", "SCIENCE", "GUIDE")]
+        nom = " + ".join(n for n in noms if n)[:40] or "Mon matériel"
+        base, k = nom, 2
+        while nom in self._profils():
+            nom = f"{base} {k}"
+            k += 1
+        return nom
+
+    def _demander_nom(self, titre: str, texte: str) -> str:
+        dlg = SaisieTexte(self, titre, texte)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return ""
+        return dlg.texte()
+
+    def _nouveau_profil(self) -> None:
+        nom = self._demander_nom("Nom du nouveau profil", self._nom_propose())
+        if not nom:
+            return
+        profils = self._profils()
+        if nom in profils:
+            QMessageBox.warning(self, "Profil", f"Un profil « {nom} » existe déjà : choisir un autre nom.")
+            return
+        profils[nom] = {"materiel": self._materiel_actuel(), "auto": False}
+        self._ecrire_profils(profils)
+        self.settings.setValue(f"profil/{self.obs_mode}", nom)
+        self._maj_liste_profils()
+        self._log(f" Profil « {nom} » créé avec le matériel réglé")
+
+    def _enregistrer_profil(self) -> None:
+        nom = self._profil_actuel()
+        if not nom:
+            return
+        profils = self._profils()
+        profils[nom]["materiel"] = self._materiel_actuel()
+        self._ecrire_profils(profils)
+        self._log(f" Profil « {nom} » enregistré avec le matériel réglé")
+        self.statusBar().showMessage(f"Profil « {nom} » enregistré", 5000)
+
+    def _renommer_profil(self) -> None:
+        ancien = self._profil_actuel()
+        if not ancien:
+            return
+        nom = self._demander_nom("Nouveau nom du profil", ancien)
+        if not nom or nom == ancien:
+            return
+        profils = self._profils()
+        if nom in profils:
+            QMessageBox.warning(self, "Profil", f"Un profil « {nom} » existe déjà : choisir un autre nom.")
+            return
+        profils[nom] = profils.pop(ancien)
+        self._ecrire_profils(profils)
+        for mode in ("spectro", "astrophoto", "photometry"):   # les disciplines qui l'utilisaient le gardent
+            if self.settings.value(f"profil/{mode}") == ancien:
+                self.settings.setValue(f"profil/{mode}", nom)
+        self._maj_liste_profils()
+        self._log(f" Profil « {ancien} » renommé en « {nom} »")
+
+    def _supprimer_profil(self) -> None:
+        nom = self._profil_actuel()
+        if not nom:
+            return
+        rep = QMessageBox.question(self, "Supprimer le profil",
+                                   f"Supprimer le profil « {nom} » ?\n\nLe matériel réglé en dessous ne change pas.",
+                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if rep != QMessageBox.StandardButton.Yes:
+            return
+        profils = self._profils()
+        profils.pop(nom, None)
+        self._ecrire_profils(profils)
+        self.settings.remove(f"profil/{self.obs_mode}")
+        self._maj_liste_profils()
+        self._log(f" Profil « {nom} » supprimé")
+
+    def _profil_auto_change(self, coche: bool) -> None:
+        nom = self._profil_actuel()
+        if not nom:
+            return
+        profils = self._profils()
+        profils[nom]["auto"] = bool(coche)
+        self._ecrire_profils(profils)
+        self._log(f" Profil « {nom} » : " + ("connexion toute seule au démarrage" if coche
+                                              else "connexion à la main (CONNECTER)"))
+
+    def _connexion_auto(self) -> None:
+        """Démarrage : profil réglé pour se connecter tout seul → tout le matériel est connecté.
+        Si la dernière connexion automatique ne s'est pas finie (redémarrage de la machine pendant
+        la connexion, par exemple une alimentation trop faible), on ne recommence pas tout seul."""
+        nom = self._profil_actuel()
+        if not nom or not self._profils()[nom].get("auto") or self.client.connected:
+            return
+        if DRAPEAU_CONNEXION_AUTO.exists():
+            DRAPEAU_CONNEXION_AUTO.unlink(missing_ok=True)
+            self._log(" La dernière connexion automatique ne s'est pas finie (la SpectroBox a peut-être "
+                      "redémarré pendant la connexion) : pas de connexion toute seule cette fois. "
+                      "Toucher CONNECTER.", logging.WARNING)
+            self.statusBar().showMessage("Connexion automatique sautée : toucher CONNECTER (onglet Matériel)")
+            return
+        try:
+            DRAPEAU_CONNEXION_AUTO.parent.mkdir(parents=True, exist_ok=True)
+            DRAPEAU_CONNEXION_AUTO.write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
+        except OSError:
+            pass
+        self._log(f" Profil « {nom} » : connexion toute seule de tout le matériel")
+        self._connect_devices()
+
+    def _fin_connexion_auto(self) -> None:
+        DRAPEAU_CONNEXION_AUTO.unlink(missing_ok=True)
 
     def _group_hardware(self) -> QGroupBox:
         box = QGroupBox("1. CONNEXION MATÉRIEL")
@@ -2939,13 +3261,19 @@ class SpectroBox(QMainWindow):
     def _serveur_auto(self) -> None:
         """Au démarrage (et au passage en Matériel réel) : serveur INDI lancé tout seul,
         il ne reste qu'à appuyer sur CONNECTER."""
-        if self.mode() is AppMode.SIMULATION or self.server.en_marche():
+        if self.mode() is AppMode.SIMULATION:
             return
-        if IndiServerManager.port_occupe():
-            self._log(" Un serveur INDI tourne déjà sur cette machine (Ekos ?) : l'appli s'en servira")
-            return
-        if self._demarrer_serveur(interactif=False):
-            self._log(" Serveur INDI démarré tout seul : appuyer sur CONNECTER pour relier le matériel")
+        if not self.server.en_marche():
+            if IndiServerManager.port_occupe():
+                self._log(" Un serveur INDI tourne déjà sur cette machine (Ekos ?) : l'appli s'en servira")
+            elif self._demarrer_serveur(interactif=False):
+                nom = self._profil_actuel()
+                auto = bool(nom and self._profils()[nom].get("auto")) and not DRAPEAU_CONNEXION_AUTO.exists()
+                self._log(" Serveur INDI démarré tout seul" + ("" if auto else
+                          " : appuyer sur CONNECTER pour relier le matériel"))
+            else:
+                return
+        self._connexion_auto()
 
     def _toggle_server(self) -> None:
         if self.mode() is AppMode.SIMULATION:
@@ -3334,12 +3662,15 @@ class SpectroBox(QMainWindow):
                     self._log(" Choix du matériel changé : serveur INDI relancé avec les nouveaux pilotes")
                     self.client.disconnect()
                     if not self._demarrer_serveur(interactif=True):
+                        self._fin_connexion_auto()
                         return
             elif not IndiServerManager.port_occupe():
                 if not self._demarrer_serveur(interactif=True):
+                    self._fin_connexion_auto()
                     return
         ok, msg = self.client.connect()
         if not ok:
+            self._fin_connexion_auto()
             self._log(f" Connexion INDI : {msg}", logging.ERROR)
             return
 
@@ -3429,6 +3760,11 @@ class SpectroBox(QMainWindow):
         # connecté — les caméras USB (ZWO…) peuvent être lentes à s'annoncer
         if all_connected or self._connection_check_count >= 40:
             self._connection_timer.stop()
+            self._fin_connexion_auto()
+            nom = self._profil_actuel()
+            if nom and self._profils()[nom].get("materiel") != self._materiel_actuel():
+                self._log(f" Le matériel réglé n'est plus celui du profil « {nom} » : "
+                          "toucher Enregistrer (onglet Matériel) pour le garder")
             if all_connected:
                 self.btn_go.setEnabled(True)
                 self._log(" Tous les matériels physiques sont RÉELLEMENT CONNECTÉS")
