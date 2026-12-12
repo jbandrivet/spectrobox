@@ -12,7 +12,7 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 - **Matériel par INDI** : monture, caméra du viseur, caméra de guidage, caméra du spectre, focuseur, dôme. Les caméras ZWO sont reconnues par leur nom de modèle. Le serveur INDI démarre tout seul : il suffit d'appuyer sur **CONNECTER**.
 - **Écran tactile** : gros boutons, listes à lignes hautes, champs à chiffres avec des boutons − et + pour le doigt. LANCER en vert et ARRÊT en rouge (tout en rouge la nuit).
 - **Viseur facultatif** : sans caméra de viseur (case VISEUR décochée dans l'onglet Matériel), la reconnaissance du champ et la détection de la fente se font sur la caméra de guidage.
-- **Catalogue** de 137 objets (Messier et étoiles brillantes) avec leurs coordonnées, et **cibles sur mesure** : bouton « Sur mesure » (ou toucher AD / DEC), coordonnées J2000 tapées au doigt sur un pavé numérique, cible gardée dans la liste.
+- **Catalogues** (les mêmes que la carte du ciel de GotoAndrivet) : cibles conseillées pour la spectro, Système solaire (Lune et planètes, position calculée au moment du GoTo, sans Internet ; pas le Soleil), 567 étoiles qui ont un nom, Messier, NGC (1 670), IC (208) et Caldwell jusqu'à la magnitude 12. Bouton « N° » : taper le numéro NGC, IC, Messier ou Caldwell au doigt. **Cibles sur mesure** : bouton « Sur mesure » (ou toucher AD / DEC), coordonnées J2000 tapées au doigt, cible rangée dans « Mes cibles ».
 - **Fente** : détection automatique de la fente sur l'image du viseur, puis centrage et guidage de l'étoile sur la fente.
 - **Spectre** : profil 1D sur une zone choisie, étalonnage en longueur d'onde en cliquant sur des raies connues, soustraction d'un dark, empilement de poses, export CSV et FITS.
 - **Mise au point** : à la main ou automatique (courbe en V).
@@ -118,7 +118,7 @@ Comptez environ une heure de préparation, puis l'écriture de la carte. Le scri
 | `main.py` | point de départ de l'appli |
 | `spectrobox_ui.py` | l'interface |
 | `spectrobox_core.py` | INDI, traitements d'image, guidage, styles d'affichage |
-| `catalogue.json` | objets du ciel et raies spectrales |
+| `catalogue.json` | catalogues d'objets et raies spectrales (refait par `outils/generer_catalogue.py` depuis les données de GotoAndrivet) |
 | `zwo_native.py` | accès direct aux caméras ZWO (pas encore branché sur l'interface) |
 | `mise_a_jour.py` | mise à jour par Internet depuis les versions publiées sur GitHub |
 | `VERSION` | numéro de la version |
@@ -149,3 +149,9 @@ Pour ajouter un nouveau fichier à l'appli, écrire son nom dans un fichier `FIC
 ## Licence
 
 SpectroBox est un logiciel libre sous licence [GNU GPL v3](LICENSE).
+
+## Sources des catalogues
+
+- Étoiles : Yale Bright Star Catalogue, 5e éd. (Hoffleit & Warren 1991), via CDS VizieR V/50 ; noms propres : Stellarium, culture du ciel « modern » (https://stellarium.org), licence CC BY-SA 4.0.
+- Ciel profond : OpenNGC (Mattia Verga, https://github.com/mattiaverga/OpenNGC), licence CC BY-SA 4.0 ; noms français ajoutés.
+- Lune et planètes : calculées par astropy (éphémérides intégrées).

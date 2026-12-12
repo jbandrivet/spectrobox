@@ -50,6 +50,7 @@ from __future__ import annotations
 import atexit
 import json
 import logging
+import threading
 import os
 import shutil
 import subprocess
@@ -558,6 +559,72 @@ class SaisieCoordonnees(QDialog):
         self.accept()
 
 
+class SaisieNumero(QDialog):
+    """Numéro d'un objet (NGC, IC, Messier, Caldwell) tapé au doigt."""
+
+    def __init__(self, parent, catalogue: str, chercher: Callable[[int], str]):
+        super().__init__(parent)
+        self.setWindowTitle(f"Numéro {catalogue}")
+        self.setModal(True)
+        self.numero = 0
+        self._chercher = chercher
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(10)
+        ligne = QHBoxLayout()
+        lbl = QLabel(catalogue)
+        lbl.setStyleSheet("font-size: 24px; font-weight: bold;")
+        ligne.addWidget(lbl)
+        self.champ = QLineEdit()
+        self.champ.setReadOnly(True)
+        self.champ.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.champ.setStyleSheet("font-size: 28px; font-weight: bold;")
+        self.champ.setMinimumWidth(200)
+        ligne.addWidget(self.champ, 1)
+        lay.addLayout(ligne)
+        self.lbl_objet = QLabel(" ")
+        self.lbl_objet.setWordWrap(True)
+        self.lbl_objet.setMinimumHeight(48)
+        lay.addWidget(self.lbl_objet)
+        pave = QGridLayout()
+        pave.setSpacing(6)
+        for k, t in enumerate(["7", "8", "9", "4", "5", "6", "1", "2", "3", "Vider", "0", "⌫"]):
+            b = QPushButton(t)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setMinimumSize(110, 64)
+            if t not in ("Vider",):
+                b.setStyleSheet("font-size: 24px;")
+            b.clicked.connect(lambda _c=False, t=t: self._touche(t))
+            pave.addWidget(b, k // 3, k % 3)
+        lay.addLayout(pave)
+        boutons = QHBoxLayout()
+        boutons.addStretch(1)
+        b_annuler = QPushButton("Annuler")
+        self.b_ok = QPushButton("OK")
+        for b in (b_annuler, self.b_ok):
+            b.setMinimumSize(150, 56)
+        b_annuler.clicked.connect(self.reject)
+        self.b_ok.clicked.connect(self.accept)
+        self.b_ok.setEnabled(False)
+        boutons.addWidget(b_annuler)
+        boutons.addWidget(self.b_ok)
+        lay.addLayout(boutons)
+
+    def _touche(self, t: str) -> None:
+        texte = self.champ.text()
+        if t == "⌫":
+            texte = texte[:-1]
+        elif t == "Vider":
+            texte = ""
+        elif len(texte) < 4:
+            texte += t
+        self.champ.setText(texte)
+        self.numero = int(texte) if texte else 0
+        trouve = self._chercher(self.numero) if self.numero else ""
+        self.lbl_objet.setText(trouve or ("Pas dans la liste (objets jusqu'à la magnitude 12)" if texte else " "))
+        self.b_ok.setEnabled(bool(trouve))
+
+
 class AddDeviceDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -593,6 +660,13 @@ class AddDeviceDialog(QDialog):
         row.addWidget(self.btn_ok)
         row.addWidget(self.btn_cancel)
         lay.addLayout(row)
+
+def _prechauffer_planetes() -> None:
+    try:
+        position_planete("Saturne", 45.0, 5.0)
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Préchauffage des planètes : %s", exc)
+
 
 NOMS_DISCIPLINE = {"spectro": "Spectro", "astrophoto": "Astrophoto", "photometry": "Photométrie"}
 
@@ -839,6 +913,9 @@ class SpectroBox(QMainWindow):
         # --- UI ------------------------------------------------------
         self._build_ui()
         self._listes_tactiles()
+        # Le premier calcul de position d'une planète prend ~6 s sur la Pi (chargement d'astropy) :
+        # on le fait en arrière-plan après le démarrage, pour que le choix d'une planète soit immédiat.
+        QTimer.singleShot(8000, lambda: threading.Thread(target=_prechauffer_planetes, daemon=True).start())
         self._install_shortcuts()
         self._load_settings()
         self.upd_coords()
@@ -1348,29 +1425,43 @@ class SpectroBox(QMainWindow):
         park_row.addWidget(self.btn_park)
         lay.addLayout(park_row)
 
+        # Catalogue choisi, puis l'objet dans ce catalogue
+        self.cb_catalogue = QComboBox()
+        self.cb_catalogue.addItems([c for c in CATALOGUES if c == "Cibles conseillées"]
+                                   + ["Système solaire"]
+                                   + [c for c in CATALOGUES if c != "Cibles conseillées"]
+                                   + ["Mes cibles"])
+        self.cb_catalogue.setToolTip("Catalogue où choisir la cible")
         self.cb_target = QComboBox()
-        self.cb_target.addItems(TARGETS.keys())
-        # Catalogue complet (Messier + étoiles) : saisie avec autocomplétion.
-        # Taper "orion", "M31"… filtre la liste (recherche par sous-chaîne).
+        # Saisie avec autocomplétion sur tous les catalogues (au clavier) :
+        # taper "orion", "M31", "NGC 7027"… (recherche par sous-chaîne).
         self.cb_target.setEditable(True)
         self.cb_target.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        completer = QCompleter(list(TARGETS.keys()), self.cb_target)
+        completer = QCompleter(list(TARGETS.keys()) + list(PLANETES), self.cb_target)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
         self.cb_target.setCompleter(completer)
+        completer.activated.connect(lambda _t: QTimer.singleShot(0, self.upd_coords))
         self.cb_target.currentIndexChanged.connect(self.upd_coords)
         # Couvre aussi la validation au clavier (Entrée) sur le même index
         self.cb_target.textActivated.connect(lambda _t: self.upd_coords())
 
         lay.addWidget(QLabel(TWIRL_STATUS))
-        cible_ligne = QHBoxLayout()
-        cible_ligne.addWidget(self.cb_target, 1)
+        cat_ligne = QHBoxLayout()
+        cat_ligne.addWidget(self.cb_catalogue, 1)
+        self.btn_numero = QPushButton("N°")
+        self.btn_numero.setToolTip("Taper le numéro de l'objet (NGC, IC, Messier, Caldwell)")
+        self.btn_numero.clicked.connect(self._saisir_numero)
+        cat_ligne.addWidget(self.btn_numero)
         self.btn_sur_mesure = QPushButton("Sur mesure")
         self.btn_sur_mesure.setToolTip("Cible hors catalogue : taper ses coordonnées J2000")
         self.btn_sur_mesure.clicked.connect(self._saisir_coordonnees)
-        cible_ligne.addWidget(self.btn_sur_mesure)
-        lay.addLayout(cible_ligne)
+        cat_ligne.addWidget(self.btn_sur_mesure)
+        lay.addLayout(cat_ligne)
+        lay.addWidget(self.cb_target)
         self._charger_cibles_perso()
+        self.cb_catalogue.currentTextChanged.connect(self._remplir_cibles)
+        self._remplir_cibles(self.cb_catalogue.currentText())
 
         coords = QHBoxLayout()
         self.ra_spin = QDoubleSpinBox()
@@ -2500,14 +2591,83 @@ class SpectroBox(QMainWindow):
     def _charger_cibles_perso(self) -> None:
         for nom, (ra_deg, dec_deg) in self._cibles_perso().items():
             TARGETS[nom] = (ra_deg, dec_deg)
-            if self.cb_target.findText(nom) < 0:
-                self.cb_target.insertItem(0, nom)
         self._maj_completion()
 
     def _maj_completion(self) -> None:
         modele = self.cb_target.completer().model() if self.cb_target.completer() else None
         if modele is not None and hasattr(modele, "setStringList"):
-            modele.setStringList([self.cb_target.itemText(i) for i in range(self.cb_target.count())])
+            modele.setStringList(list(PLANETES) + list(TARGETS.keys()))
+
+    def _noms_du_catalogue(self, cat: str) -> List[str]:
+        if cat == "Système solaire":
+            return list(PLANETES)
+        if cat == "Mes cibles":
+            return list(self._cibles_perso())
+        return [str(o[0]) for o in CATALOGUES.get(cat, [])]
+
+    def _remplir_cibles(self, cat: str, choisir: str = "") -> None:
+        """Met dans la liste les objets du catalogue choisi."""
+        noms = self._noms_du_catalogue(cat)
+        self.cb_target.blockSignals(True)
+        self.cb_target.clear()
+        self.cb_target.addItems(noms)
+        self.cb_target.blockSignals(False)
+        self.btn_numero.setEnabled(any(len(o) > 3 and o[3] for o in CATALOGUES.get(cat, [])))
+        if choisir and choisir in noms:
+            self.cb_target.setCurrentIndex(noms.index(choisir))
+        if noms and hasattr(self, "ra_spin"):       # pas pendant la construction de l'écran
+            self.upd_coords()
+        le = self.cb_target.lineEdit()
+        if le is not None:
+            le.setCursorPosition(0)
+
+    def _catalogue_de(self, nom: str) -> str:
+        if nom in PLANETES:
+            return "Système solaire"
+        if nom in self._cibles_perso():
+            return "Mes cibles"
+        for cat, liste in CATALOGUES.items():
+            if any(o[0] == nom for o in liste):
+                return cat
+        return ""
+
+    def _choisir_cible(self, nom: str) -> None:
+        """Sélectionne une cible par son nom, dans son catalogue."""
+        cat = self._catalogue_de(nom)
+        if not cat:
+            return
+        if self.cb_catalogue.currentText() != cat:
+            self.cb_catalogue.blockSignals(True)
+            self.cb_catalogue.setCurrentText(cat)
+            self.cb_catalogue.blockSignals(False)
+            self._remplir_cibles(cat, choisir=nom)
+        else:
+            i = self.cb_target.findText(nom)
+            if i >= 0:
+                self.cb_target.setCurrentIndex(i)
+            self.upd_coords()
+
+    def _saisir_numero(self) -> None:
+        cat = self.cb_catalogue.currentText()
+        liste = CATALOGUES.get(cat, [])
+
+        def chercher(num: int) -> str:
+            return next((str(o[0]) for o in liste if len(o) > 3 and o[3] == num), "")
+
+        prefixe = {"Messier": "M", "Caldwell": "C"}.get(cat, cat)
+        dlg = SaisieNumero(self, prefixe, chercher)
+        if dlg.exec() == QDialog.DialogCode.Accepted and chercher(dlg.numero):
+            self._choisir_cible(chercher(dlg.numero))
+
+    def _lieu(self) -> Tuple[float, float]:
+        """Latitude et longitude (degrés, est positif) : celles de la monture si elle les donne,
+        sinon celles réglées dans l'onglet Dôme."""
+        for m in self._selected_mounts() if self.client.connected else []:
+            lat = self.client.number(m, "GEOGRAPHIC_COORD", "LAT")
+            lon = self.client.number(m, "GEOGRAPHIC_COORD", "LONG")
+            if lat is not None and lon is not None:
+                return float(lat), (float(lon) + 180.0) % 360.0 - 180.0
+        return self.spin_dome_lat.value(), self.spin_dome_lon.value()
 
     def eventFilter(self, obj, event) -> bool:
         from PyQt6.QtCore import QEvent
@@ -2532,10 +2692,9 @@ class SpectroBox(QMainWindow):
                 perso.pop(nom_actuel, None)
                 TARGETS.pop(nom_actuel, None)
                 self.settings.setValue("cibles/perso", json.dumps(perso, ensure_ascii=False))
-                i = self.cb_target.findText(nom_actuel)
-                if i >= 0:
-                    self.cb_target.removeItem(i)
                 self._maj_completion()
+                if self.cb_catalogue.currentText() == "Mes cibles":
+                    self._remplir_cibles("Mes cibles")
                 self._log(f" Cible « {nom_actuel} » oubliée")
                 return
             ra_h, dec = dlg.ra_h, dlg.dec_deg
@@ -2549,12 +2708,11 @@ class SpectroBox(QMainWindow):
             perso = dict(list(perso.items())[:30])   # les 30 dernières suffisent
             self.settings.setValue("cibles/perso", json.dumps(perso, ensure_ascii=False))
             TARGETS[nom] = (ra_h * 15.0, dec)
-            i = self.cb_target.findText(nom)
-            if i >= 0:
-                self.cb_target.removeItem(i)
-            self.cb_target.insertItem(0, nom)
             self._maj_completion()
-            self.cb_target.setCurrentIndex(0)
+            self.cb_catalogue.blockSignals(True)
+            self.cb_catalogue.setCurrentText("Mes cibles")
+            self.cb_catalogue.blockSignals(False)
+            self._remplir_cibles("Mes cibles", choisir=nom)
             self.ra_spin.setValue(ra_h)
             self.dec_spin.setValue(dec)
             self._log(f" Cible sur mesure « {nom} » : AD {h:02d}h{m:02d}m{s:02.0f}s  "
@@ -2565,6 +2723,19 @@ class SpectroBox(QMainWindow):
     def upd_coords(self) -> None:
         # Combo éditable : le texte peut ne correspondre à aucune cible
         name = self.cb_target.currentText()
+        if name in PLANETES and hasattr(self, "spin_dome_lat"):
+            # Position calculée pour maintenant (elle sera recalculée au moment de LANCER)
+            lat, lon = self._lieu()
+            try:
+                ra_h, dec, haut = position_planete(name, lat, lon)
+            except Exception as exc:
+                self._log(f" {name} : position impossible à calculer ({exc})", logging.ERROR)
+                return
+            self.ra_spin.setValue(ra_h)
+            self.dec_spin.setValue(dec)
+            self._log(f" {name} : position de {datetime.now():%H:%M}, "
+                      + (f"hauteur {haut:.0f}°" if haut > 0 else f"sous l'horizon ({haut:.0f}°)"))
+            return
         coords = TARGETS.get(name)
         if coords is None:
             return
@@ -2634,11 +2805,11 @@ class SpectroBox(QMainWindow):
         _restore(self.spin_stack, "seq/stack", int)
         _restore(self.spin_guide_exp, "guide/pose_s", float)
         self._charger_etalonnage()
-        target = self.settings.value("seq/target")
-        if target and target in TARGETS:
-            self.cb_target.setCurrentText(str(target))
         _restore(self.spin_dome_lat, "dome/lat", float)
         _restore(self.spin_dome_lon, "dome/lon", float)
+        target = str(self.settings.value("seq/target", "") or "")
+        if target:
+            self._choisir_cible(target)
         _restore(self.spin_dome_deadband, "dome/deadband", float)
         _restore(self.spin_dome_update, "dome/update_s", int)
         self._on_dome_params_changed()
@@ -3376,6 +3547,8 @@ class SpectroBox(QMainWindow):
         if self.sequence is not None and self.sequence.isRunning():
             self._log(" Séquence déjà en cours")
             return
+        if self.cb_target.currentText() in PLANETES:
+            self.upd_coords()          # les planètes bougent : position du moment
         self.tabs.setCurrentIndex(0)
         self.btn_go.setEnabled(False)
         self.prog_seq.setValue(0)

@@ -161,13 +161,19 @@ try:
     _cat_path = Path(__file__).parent / "catalogue.json"
     with open(_cat_path, "r", encoding="utf-8") as _f:
         _cat_data = json.load(_f)
+    # Catalogues : {nom du catalogue: [[nom de l'objet, ra en degrés, dec en degrés, numéro], …]}
+    CATALOGUES: Dict[str, List[List]] = _cat_data.get("CATALOGUES", {})
     TARGETS: Dict[str, Tuple[float, float]] = {k: tuple(v) for k, v in _cat_data.get("TARGETS", {}).items()}
+    for _liste in CATALOGUES.values():
+        for _o in _liste:
+            TARGETS.setdefault(str(_o[0]), (float(_o[1]), float(_o[2])))
     SPECTRAL_LINES: Dict[str, float] = _cat_data.get("SPECTRAL_LINES", {})
 except Exception as e:
     # Repli complet : SPECTRAL_LINES doit exister aussi, sinon l'UI leve un
     # NameError a l'import (spectrobox_ui l'utilise). L'erreur est journalisee
     # au lieu d'etre avalee silencieusement : c'est ce silence qui avait laisse
     # passer un catalogue.json ampute.
+    CATALOGUES: Dict[str, List[List]] = {}
     TARGETS: Dict[str, Tuple[float, float]] = {}
     SPECTRAL_LINES: Dict[str, float] = {}
     logging.getLogger(__name__).error(
@@ -886,6 +892,35 @@ def j2000_vers_date(ra_h: float, dec_deg: float, quand: Optional[float] = None) 
     t = Time(quand, format="unix") if quand else Time.now()
     n = c.transform_to(FK5(equinox=t))
     return float(n.ra.deg) / 15.0, float(n.dec.deg)
+
+
+# Système solaire : positions calculées au moment voulu (elles bougent). Pas le Soleil :
+# viser le Soleil sans filtre détruit la caméra et l'œil.
+PLANETES: Dict[str, str] = {
+    "Lune": "moon", "Mercure": "mercury", "Vénus": "venus", "Mars": "mars",
+    "Jupiter": "jupiter", "Saturne": "saturn", "Uranus": "uranus", "Neptune": "neptune",
+}
+
+
+def position_planete(nom: str, lat_deg: float, lon_deg: float,
+                     quand: Optional[float] = None) -> Tuple[float, float, float]:
+    """(AD en heures, DEC en degrés, hauteur en degrés) vus du lieu donné, sans Internet.
+
+    AD/DEC dans les axes J2000 (comme les catalogues), vus depuis le lieu : la Lune est
+    décalée jusqu'à 1° selon l'endroit d'où on la regarde. Hauteur : au-dessus de l'horizon."""
+    from astropy.coordinates import AltAz, EarthLocation, get_body
+    from astropy.time import Time
+    from astropy.utils import iers
+    # Sur le terrain, pas d'Internet : on ne va pas chercher les tables de rotation de la Terre
+    # (l'écart qu'elles corrigent, moins d'une seconde, ne compte pas pour un GoTo).
+    lieu = EarthLocation(lat=lat_deg * u.deg, lon=lon_deg * u.deg, height=0 * u.m)
+    t = Time(quand, format="unix") if quand else Time.now()
+    with iers.conf.set_temp("auto_download", False), iers.conf.set_temp("auto_max_age", None), \
+            iers.conf.set_temp("iers_degraded_accuracy", "ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        corps = get_body(PLANETES[nom], t, location=lieu)          # vu du lieu, axes J2000
+        haut = corps.transform_to(AltAz(obstime=t, location=lieu)).alt.deg
+    return float(corps.ra.deg) / 15.0, float(corps.dec.deg), float(haut)
 
 
 def date_vers_j2000(ra_h: float, dec_deg: float, quand: Optional[float] = None) -> Tuple[float, float]:
