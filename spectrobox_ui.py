@@ -306,6 +306,42 @@ class DomeVisualizer(QWidget):
 # ─────────────────────────────────────────────
 
 
+class BarreProgression(QProgressBar):
+    """Barre de progression dont le texte reste lisible : clair sur la partie remplie,
+    foncé sur la partie vide."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTextVisible(False)   # le texte est dessiné ici, en deux couleurs
+
+    def _texte(self) -> str:
+        mini, maxi, val = self.minimum(), self.maximum(), self.value()
+        pct = 0 if maxi <= mini else round(100 * (val - mini) / (maxi - mini))
+        return self.format().replace("%p", str(pct)).replace("%v", str(val)).replace("%m", str(maxi))
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        texte = self._texte()
+        if not texte:
+            return
+        from PyQt6.QtGui import QPainter, QPalette
+        r = self.contentsRect().adjusted(2, 2, -2, -2)
+        mini, maxi = self.minimum(), self.maximum()
+        part = 0.0 if maxi <= mini else (self.value() - mini) / (maxi - mini)
+        rempli = r.adjusted(0, 0, -int(r.width() * (1 - max(0.0, min(1.0, part)))), 0)
+        p = QPainter(self)
+        f = p.font(); f.setBold(True); p.setFont(f)
+        pal = self.palette()
+        p.setClipRect(r)
+        p.setPen(pal.color(QPalette.ColorRole.Text))
+        p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), texte)
+        if rempli.width() > 0:
+            p.setClipRect(rempli)
+            p.setPen(pal.color(QPalette.ColorRole.HighlightedText))
+            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), texte)
+        p.end()
+
+
 class AddDeviceDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1118,11 +1154,11 @@ class SpectroBox(QMainWindow):
         self.spin_stack.setPrefix("× ")
         self.spin_stack.setToolTip("Nombre d'images empilées (median combine)")
 
-        self.prog_seq = QProgressBar()
+        self.prog_seq = BarreProgression()
         self.prog_seq.setRange(0, 100)
         self.prog_seq.setFormat("Séquence GOTO : %p%")
 
-        self.prog_pose = QProgressBar()
+        self.prog_pose = BarreProgression()
         self.prog_pose.setRange(0, 100)
         self.prog_pose.setFormat("Pose Science : %p%")
         self.prog_pose.setVisible(False)
@@ -1560,7 +1596,7 @@ class SpectroBox(QMainWindow):
         lay_status.addWidget(self.lbl_dome_shutter, 3, 1)
 
         lay_status.addWidget(QLabel("Ouverture cimier :"), 4, 0)
-        self.prog_shutter = QProgressBar()
+        self.prog_shutter = BarreProgression()
         self.prog_shutter.setRange(0, 100)
         self.prog_shutter.setValue(0)
         self.prog_shutter.setFormat("%p%")

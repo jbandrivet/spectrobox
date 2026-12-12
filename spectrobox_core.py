@@ -469,13 +469,10 @@ QProgressBar {{
     {sunken}
     text-align: center;
     color: {c['text']};
-    min-height: 24px;
+    selection-color: {c['sel_text']};
+    min-height: 28px;
 }}
-QProgressBar::chunk {{
-    background-color: {c['chunk']};
-    width: 10px;
-    margin: 1px;
-}}
+QProgressBar::chunk {{ background-color: {c['chunk']}; }}
 QTabWidget::pane {{
     background: {c['face']};
     {raised}
@@ -534,6 +531,7 @@ QStatusBar {{
     min-height: 28px;
 }}
 QStatusBar::item {{ {sunken} }}
+*:focus {{ outline: none; }}
 """
 
 
