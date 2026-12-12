@@ -391,6 +391,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     selection-background-color: {c['sel']};
     selection-color: {c['sel_text']};
 }}
+QLineEdit[actif="true"] {{ background: {c['sel']}; color: {c['sel_text']}; }}
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;

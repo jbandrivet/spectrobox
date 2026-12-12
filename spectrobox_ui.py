@@ -342,6 +342,221 @@ class BarreProgression(QProgressBar):
         p.end()
 
 
+def _sexa(valeur: float, decimales_s: int = 1) -> Tuple[int, int, float]:
+    """Valeur positive en (unités, minutes, secondes), secondes arrondies sans donner 60."""
+    total = round(abs(valeur) * 3600, decimales_s)
+    u_, reste = divmod(total, 3600)
+    m_, s_ = divmod(reste, 60)
+    return int(u_), int(m_), round(s_, decimales_s)
+
+
+class SaisieCoordonnees(QDialog):
+    """Coordonnées d'une cible hors catalogue, au doigt : pavé numérique, AD en h m s,
+    DEC en ° ' \" avec son signe. Coordonnées J2000 (celles des catalogues et des cartes)."""
+
+    def __init__(self, parent, ra_h: float, dec_deg: float, nom: str = "", oubliable: bool = False):
+        super().__init__(parent)
+        self.setWindowTitle("Cible sur mesure")
+        self.setModal(True)
+        self.oublier = False
+        self.ra_h = ra_h
+        self.dec_deg = dec_deg
+        self.nom = nom
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(10)
+        aide = QLabel("Coordonnées J2000 (celles des catalogues et des cartes du ciel)")
+        aide.setWordWrap(True)
+        lay.addWidget(aide)
+
+        grille = QGridLayout()
+        grille.setHorizontalSpacing(8)
+        self._champs: List[QLineEdit] = []
+        # (largeur en chiffres, maximum) : AD h m s puis DEC ° ' "
+        self._formes = [(2, 23), (2, 59), (4, 59.9), (2, 90), (2, 59), (4, 59.9)]
+
+        def champ() -> QLineEdit:
+            c = QLineEdit()
+            c.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            c.setMinimumWidth(84)
+            c.setStyleSheet("font-size: 24px; font-weight: bold;")
+            c.installEventFilter(self)
+            self._champs.append(c)
+            return c
+
+        grille.addWidget(QLabel("AD"), 0, 0)
+        for i, unite in enumerate(("h", "m", "s")):
+            grille.addWidget(champ(), 0, 1 + 2 * i)
+            grille.addWidget(QLabel(unite), 0, 2 + 2 * i)
+        self.btn_signe = QPushButton("Nord +")
+        self.btn_signe.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_signe.setMinimumSize(110, 52)
+        self.btn_signe.setStyleSheet("font-size: 18px;")
+        self.btn_signe.setToolTip("Toucher pour passer de nord (+) à sud (−)")
+        self.btn_signe.clicked.connect(self._changer_signe)
+        grille.addWidget(QLabel("DEC"), 1, 0)
+        dec_ligne = QHBoxLayout()
+        dec_ligne.addWidget(self.btn_signe)
+        dec_ligne.addWidget(champ())
+        grille.addLayout(dec_ligne, 1, 1)
+        grille.addWidget(QLabel("°"), 1, 2)
+        grille.addWidget(champ(), 1, 3)
+        grille.addWidget(QLabel("'"), 1, 4)
+        grille.addWidget(champ(), 1, 5)
+        grille.addWidget(QLabel('"'), 1, 6)
+        lay.addLayout(grille)
+
+        h, m, s = _sexa(ra_h)
+        if h >= 24:
+            h = 0
+        d, dm, ds = _sexa(dec_deg, 0)
+        self.btn_signe.setText("Sud −" if dec_deg < 0 else "Nord +")
+        for c, v in zip(self._champs, (f"{h:02d}", f"{m:02d}", f"{s:04.1f}".replace(".", ","),
+                                       f"{d:02d}", f"{dm:02d}", f"{ds:02.0f}")):
+            c.setText(v)
+
+        nom_ligne = QHBoxLayout()
+        nom_ligne.addWidget(QLabel("Nom (facultatif) :"))
+        self.txt_nom = QLineEdit(nom)
+        self.txt_nom.setPlaceholderText("rempli tout seul si vide")
+        nom_ligne.addWidget(self.txt_nom, 1)
+        lay.addLayout(nom_ligne)
+
+        # Pavé numérique (gros boutons, ne prennent pas la main sur le champ en cours)
+        pave = QGridLayout()
+        pave.setSpacing(6)
+        touches = ["7", "8", "9", "4", "5", "6", "1", "2", "3", ",", "0", "⌫"]
+        for k, t in enumerate(touches):
+            b = QPushButton(t)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setMinimumSize(96, 60)
+            b.setStyleSheet("font-size: 24px;")
+            b.clicked.connect(lambda _c=False, t=t: self._touche(t))
+            pave.addWidget(b, k // 3, k % 3)
+        b_vider = QPushButton("Vider le champ")
+        b_suiv = QPushButton("Champ suivant ▸")
+        for b in (b_vider, b_suiv):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setMinimumHeight(60)
+        b_vider.clicked.connect(lambda: self._actif.clear())
+        b_suiv.clicked.connect(self._suivant)
+        pave.addWidget(b_vider, 4, 0, 1, 2)
+        pave.addWidget(b_suiv, 4, 2)
+        lay.addLayout(pave)
+
+        self.lbl_erreur = QLabel("")
+        self.lbl_erreur.setWordWrap(True)
+        self.lbl_erreur.setStyleSheet("font-weight: bold;")
+        lay.addWidget(self.lbl_erreur)
+
+        boutons = QHBoxLayout()
+        if oubliable:
+            b_oubli = QPushButton("Oublier cette cible")
+            b_oubli.setMinimumHeight(56)
+            b_oubli.clicked.connect(self._oublier)
+            boutons.addWidget(b_oubli)
+        boutons.addStretch(1)
+        b_annuler = QPushButton("Annuler")
+        b_ok = QPushButton("OK")
+        for b in (b_annuler, b_ok):
+            b.setMinimumSize(150, 56)
+        b_annuler.clicked.connect(self.reject)
+        b_ok.clicked.connect(self._valider)
+        boutons.addWidget(b_annuler)
+        boutons.addWidget(b_ok)
+        lay.addLayout(boutons)
+
+        self._actif = self._champs[0]
+        self._nouveau = True     # premier chiffre tapé : remplace le contenu du champ
+        self._marquer()
+
+    # Champ choisi au doigt (ou au clavier)
+    def eventFilter(self, obj, event) -> bool:
+        from PyQt6.QtCore import QEvent
+        if obj in self._champs and event.type() in (QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress):
+            if obj is not self._actif:
+                self._actif = obj
+                self._nouveau = True
+                self._marquer()
+        return super().eventFilter(obj, event)
+
+    def _marquer(self) -> None:
+        # Champ en cours surligné (couleurs du thème : règle QLineEdit[actif="true"] du style)
+        for c in self._champs:
+            c.setProperty("actif", c is self._actif)
+            c.style().unpolish(c)
+            c.style().polish(c)
+        self._actif.setFocus()
+        self._actif.selectAll()
+
+    def _suivant(self) -> None:
+        i = self._champs.index(self._actif)
+        self._actif = self._champs[(i + 1) % len(self._champs)]
+        self._nouveau = True
+        self._marquer()
+
+    def _changer_signe(self) -> None:
+        self.btn_signe.setText("Nord +" if self.btn_signe.text().startswith("Sud") else "Sud −")
+
+    def _touche(self, t: str) -> None:
+        c = self._actif
+        i = self._champs.index(c)
+        largeur = self._formes[i][0]
+        if t == "⌫":
+            c.setText(c.text()[:-1])
+            self._nouveau = False
+            return
+        texte = "" if self._nouveau else c.text()
+        self._nouveau = False
+        if t == ",":
+            if largeur < 4 or "," in texte or "." in texte:
+                return
+            texte = (texte or "0") + ","
+        else:
+            texte += t
+        c.setText(texte)
+        # Champ plein (2 chiffres, ou 2 chiffres + 1 décimale) : on passe au suivant
+        chiffres = texte.replace(",", "").replace(".", "")
+        if (largeur == 2 and len(chiffres) >= 2) or (largeur == 4 and len(chiffres) >= 3):
+            if i < len(self._champs) - 1:
+                self._suivant()
+
+    def _lire(self) -> Optional[Tuple[float, float]]:
+        vals = []
+        noms = ("heures", "minutes d'AD", "secondes d'AD", "degrés de DEC", "minutes de DEC", "secondes de DEC")
+        for c, (_l, maxi), nom in zip(self._champs, self._formes, noms):
+            t = c.text().strip().replace(",", ".") or "0"
+            try:
+                v = float(t)
+            except ValueError:
+                self.lbl_erreur.setText(f"Valeur illisible pour les {nom} : {c.text()}")
+                return None
+            if not 0 <= v <= maxi:
+                self.lbl_erreur.setText(f"Les {nom} doivent être entre 0 et {maxi:g} (ici {v:g})")
+                return None
+            vals.append(v)
+        ra_h = vals[0] + vals[1] / 60 + vals[2] / 3600
+        dec = vals[3] + vals[4] / 60 + vals[5] / 3600
+        if ra_h >= 24 or dec > 90:
+            self.lbl_erreur.setText("AD doit rester sous 24 h et DEC entre −90° et +90°")
+            return None
+        if self.btn_signe.text().startswith("Sud"):
+            dec = -dec
+        return ra_h, dec
+
+    def _valider(self) -> None:
+        lu = self._lire()
+        if lu is None:
+            return
+        self.ra_h, self.dec_deg = lu
+        self.nom = self.txt_nom.text().strip()
+        self.accept()
+
+    def _oublier(self) -> None:
+        self.oublier = True
+        self.accept()
+
+
 class AddDeviceDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1125,7 +1340,14 @@ class SpectroBox(QMainWindow):
         self.cb_target.textActivated.connect(lambda _t: self.upd_coords())
 
         lay.addWidget(QLabel(TWIRL_STATUS))
-        lay.addWidget(self.cb_target)
+        cible_ligne = QHBoxLayout()
+        cible_ligne.addWidget(self.cb_target, 1)
+        self.btn_sur_mesure = QPushButton("Sur mesure")
+        self.btn_sur_mesure.setToolTip("Cible hors catalogue : taper ses coordonnées J2000")
+        self.btn_sur_mesure.clicked.connect(self._saisir_coordonnees)
+        cible_ligne.addWidget(self.btn_sur_mesure)
+        lay.addLayout(cible_ligne)
+        self._charger_cibles_perso()
 
         coords = QHBoxLayout()
         self.ra_spin = QDoubleSpinBox()
@@ -1136,6 +1358,9 @@ class SpectroBox(QMainWindow):
         self.dec_spin.setRange(-90, 90)
         self.dec_spin.setDecimals(4)
         self.dec_spin.setSuffix(" °")
+        # Toucher le nombre ouvre la saisie au doigt (les boutons − et + restent pour les petits pas)
+        for sp in (self.ra_spin, self.dec_spin):
+            sp.lineEdit().installEventFilter(self)
         coords.addWidget(QLabel("AD:"))
         coords.addWidget(self.ra_spin, 1)
         coords.addWidget(QLabel("DEC:"))
@@ -2239,6 +2464,79 @@ class SpectroBox(QMainWindow):
         self.logs.append(f"[{ts}] {msg}")
         logger.log(level, msg)
         self.lbl_status.setText(msg.strip())
+
+    # Cibles sur mesure (hors catalogue), gardées dans les réglages
+    def _cibles_perso(self) -> Dict[str, List[float]]:
+        try:
+            d = json.loads(str(self.settings.value("cibles/perso", "{}")))
+            return {str(k): [float(v[0]), float(v[1])] for k, v in d.items()}
+        except (ValueError, TypeError, IndexError, AttributeError):
+            return {}
+
+    def _charger_cibles_perso(self) -> None:
+        for nom, (ra_deg, dec_deg) in self._cibles_perso().items():
+            TARGETS[nom] = (ra_deg, dec_deg)
+            if self.cb_target.findText(nom) < 0:
+                self.cb_target.insertItem(0, nom)
+        self._maj_completion()
+
+    def _maj_completion(self) -> None:
+        modele = self.cb_target.completer().model() if self.cb_target.completer() else None
+        if modele is not None and hasattr(modele, "setStringList"):
+            modele.setStringList([self.cb_target.itemText(i) for i in range(self.cb_target.count())])
+
+    def eventFilter(self, obj, event) -> bool:
+        from PyQt6.QtCore import QEvent
+        if (event.type() == QEvent.Type.MouseButtonRelease
+                and obj in (self.ra_spin.lineEdit(), self.dec_spin.lineEdit())):
+            QTimer.singleShot(0, self._saisir_coordonnees)
+        return super().eventFilter(obj, event)
+
+    def _saisir_coordonnees(self) -> None:
+        if getattr(self, "_saisie_ouverte", False):
+            return
+        self._saisie_ouverte = True
+        try:
+            perso = self._cibles_perso()
+            nom_actuel = self.cb_target.currentText()
+            dlg = SaisieCoordonnees(self, self.ra_spin.value(), self.dec_spin.value(),
+                                    nom_actuel if nom_actuel in perso else "",
+                                    oubliable=nom_actuel in perso)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            if dlg.oublier:
+                perso.pop(nom_actuel, None)
+                TARGETS.pop(nom_actuel, None)
+                self.settings.setValue("cibles/perso", json.dumps(perso, ensure_ascii=False))
+                i = self.cb_target.findText(nom_actuel)
+                if i >= 0:
+                    self.cb_target.removeItem(i)
+                self._maj_completion()
+                self._log(f" Cible « {nom_actuel} » oubliée")
+                return
+            ra_h, dec = dlg.ra_h, dlg.dec_deg
+            h, m, s = _sexa(ra_h, 0)
+            d, dm, _ds = _sexa(dec, 0)
+            nom = dlg.nom or f"Perso {h:02d}h{m:02d} {'−' if dec < 0 else '+'}{d:02d}°{dm:02d}"
+            if nom in TARGETS and nom not in perso:
+                nom += " (perso)"      # ne jamais écraser une cible du catalogue
+            perso.pop(nom, None)
+            perso = {nom: [ra_h * 15.0, dec], **perso}
+            perso = dict(list(perso.items())[:30])   # les 30 dernières suffisent
+            self.settings.setValue("cibles/perso", json.dumps(perso, ensure_ascii=False))
+            TARGETS[nom] = (ra_h * 15.0, dec)
+            i = self.cb_target.findText(nom)
+            if i >= 0:
+                self.cb_target.removeItem(i)
+            self.cb_target.insertItem(0, nom)
+            self._maj_completion()
+            self.cb_target.setCurrentIndex(0)
+            self.ra_spin.setValue(ra_h)
+            self.dec_spin.setValue(dec)
+            self._log(f" Cible sur mesure « {nom} » : AD {h:02d}h{m:02d}m{s:02.0f}s  "
+                      f"DEC {'−' if dec < 0 else '+'}{d:02d}°{dm:02d}' (J2000)")
+        finally:
+            self._saisie_ouverte = False
 
     def upd_coords(self) -> None:
         # Combo éditable : le texte peut ne correspondre à aucune cible
