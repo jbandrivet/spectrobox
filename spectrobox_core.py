@@ -47,10 +47,14 @@ from __future__ import annotations
 # ─────────────────────────────────────────────
 # 1. STANDARD LIBRARY
 # ─────────────────────────────────────────────
+import base64
 import glob
+import io
 import json
 import logging
+import math
 import os
+import queue
 import random
 import shutil
 import socket
@@ -59,17 +63,19 @@ import sys
 import threading
 import time
 import warnings
+import zlib
 from collections import OrderedDict, deque
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Deque, Dict, List, Optional, Set, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 # ─────────────────────────────────────────────
 # 2. THIRD-PARTY IMPORTS (échec explicite)
 # ─────────────────────────────────────────────
 import numpy as np
+from scipy import ndimage
 from scipy.ndimage import center_of_mass, gaussian_filter, shift as nd_shift
 from scipy.optimize import curve_fit
 
@@ -281,8 +287,30 @@ def _arrow_files(color: str) -> tuple:
     return tuple(paths)
 
 
+def _check_file(color: str) -> str:
+    """Coche SVG (comme Windows 95) dans ~/.cache/spectrobox, de la couleur du texte."""
+    import os
+    d = os.path.join(os.path.expanduser("~"), ".cache", "spectrobox")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        import tempfile
+        d = tempfile.gettempdir()
+    f = os.path.join(d, f"coche_{color.lstrip('#')}.svg")
+    if not os.path.exists(f):
+        try:
+            with open(f, "w") as fh:
+                fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">'
+                         f'<polyline points="1.5,4.5 3.6,7 7.8,1.8" fill="none" stroke="{color}" '
+                         f'stroke-width="1.8"/></svg>')
+        except OSError:
+            pass
+    return f.replace("\\", "/")
+
+
 def _win95_qss(c: dict) -> str:
     up, down = _arrow_files(c["text"])
+    coche = _check_file(c["text"])
     raised = (f"border-top: 2px solid {c['light']}; border-left: 2px solid {c['light']}; "
               f"border-bottom: 2px solid {c['shadow']}; border-right: 2px solid {c['shadow']};")
     sunken = (f"border-top: 2px solid {c['dark']}; border-left: 2px solid {c['dark']}; "
@@ -423,7 +451,7 @@ QCheckBox::indicator {{
     background: {c['base']};
     {sunken}
 }}
-QCheckBox::indicator:checked {{ background: {c['sel']}; }}
+QCheckBox::indicator:checked {{ image: url({coche}); }}
 QDial {{ background-color: {c['face']}; }}
 QToolTip {{ background: {c['base']}; color: {c['text']}; border: 1px solid {c['shadow']}; }}
 QLabel#LedOn {{
@@ -538,6 +566,45 @@ def apply_win95_base(app) -> None:
 # ─────────────────────────────────────────────
 # 5. LOGGING
 # ─────────────────────────────────────────────
+_TEXTES_QT_FR = {
+    "&Yes": "&Oui", "Yes": "Oui", "&No": "&Non", "No": "Non", "Yes to &All": "Oui à &tout",
+    "N&o to All": "N&on à tout", "OK": "OK", "&OK": "&OK", "Cancel": "Annuler", "&Cancel": "&Annuler",
+    "Close": "Fermer", "&Close": "&Fermer", "Save": "Enregistrer", "&Save": "&Enregistrer",
+    "Save All": "Tout enregistrer", "Open": "Ouvrir", "&Open": "&Ouvrir", "Apply": "Appliquer",
+    "Reset": "Réinitialiser", "Restore Defaults": "Valeurs par défaut", "Help": "Aide",
+    "Abort": "Interrompre", "Retry": "Réessayer", "Ignore": "Ignorer", "Discard": "Ne pas enregistrer",
+    "Don't Save": "Ne pas enregistrer", "Close without Saving": "Fermer sans enregistrer",
+    "Show Details...": "Afficher les détails…", "Hide Details...": "Masquer les détails…",
+}
+
+
+def installer_traduction(app) -> list:
+    """Boutons des fenêtres de Qt en français.
+
+    Le fichier qtbase_fr de Qt est pris s'il est installé (PC) ; sinon (Pi sans le paquet de
+    traductions), un petit traducteur intégré couvre les boutons standard. Garder la liste renvoyée
+    en vie tant que l'appli tourne.
+    """
+    from PyQt6.QtCore import QLibraryInfo, QLocale, QTranslator
+
+    class _TraducteurBoutons(QTranslator):
+        def translate(self, context, source, disambiguation=None, n=-1):
+            if context in ("QPlatformTheme", "QDialogButtonBox", "QMessageBox"):
+                return _TEXTES_QT_FR.get(source, "")
+            return ""
+
+    gardes = []
+    qm = QTranslator()
+    if qm.load(QLocale(QLocale.Language.French), "qtbase", "_",
+               QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(qm)
+        gardes.append(qm)
+    t = _TraducteurBoutons()
+    app.installTranslator(t)
+    gardes.append(t)
+    return gardes
+
+
 def setup_logging() -> Path:
     """Configure le logging global. Retourne le chemin du fichier log."""
     log_dir = Path.home() / ".spectrolab" / "logs"
@@ -591,6 +658,10 @@ class SequenceParams:
     # Caméra qui sert à l'astrométrie : le viseur s'il y en a un, sinon la caméra de guidage
     role_astrometrie: str = "VISEUR"
     camera_astrometrie: str = ""
+    # Matériel réel
+    exposition_astrometrie_s: float = 3.0
+    camera_guidage: str = ""
+    tolerance_arcmin: float = 2.0
 
     @property
     def ra_degrees(self) -> float:
@@ -645,11 +716,6 @@ focus_state = FocusState()
 # ─────────────────────────────────────────────
 # 8. CLIENT INDI (socket XML)
 # ─────────────────────────────────────────────
-# Les images des caméras INDI ne sont pas encore lues : tant que c'est le cas, aucune impulsion de
-# guidage n'est envoyée à une vraie monture (elle serait calculée sur une image simulée).
-IMAGES_CAMERAS_LUES = False
-
-
 # Ports série où peuvent être branchées les montures (Teensy, Arduino,
 # adaptateurs USB). Les liens de /dev/serial/by-id gardent leur nom d'un
 # démarrage à l'autre, on les préfère.
@@ -670,6 +736,68 @@ def ports_serie_detectes() -> List[str]:
     return ports
 
 
+def _xml_attr(texte: str) -> str:
+    """Texte sûr dans un attribut XML entre guillemets doubles."""
+    from xml.sax.saxutils import escape
+    return escape(str(texte), {'"': "&quot;"})
+
+
+def _sexagesimal(texte: str) -> float:
+    """« 12:30:15 » ou « -5 20 » en nombre décimal ; nan si illisible."""
+    try:
+        parts = [float(x) for x in texte.replace(":", " ").split()]
+    except ValueError:
+        return float("nan")
+    if not parts:
+        return float("nan")
+    signe = -1.0 if texte.strip().startswith("-") else 1.0
+    v = abs(parts[0])
+    for i, p in enumerate(parts[1:], start=1):
+        v += abs(p) / (60 ** i)
+    return signe * v
+
+
+def decode_fits(raw: bytes) -> Tuple[np.ndarray, Dict]:
+    """Image FITS (octets) -> (données (H, W) float32, en-tête). Caméra couleur : luminance."""
+    with fits.open(io.BytesIO(raw), memmap=False) as hdul:
+        hdu = next((h for h in hdul if getattr(h, "data", None) is not None), hdul[0])
+        data = np.asarray(hdu.data, dtype=np.float32)
+        header = {k: hdu.header[k] for k in hdu.header if k and k not in ("COMMENT", "HISTORY")}
+    if data.ndim == 3:
+        data = data.mean(axis=0) if data.shape[0] in (3, 4) else data[..., 0]
+    return np.ascontiguousarray(data), header
+
+
+def _decoder_blob(texte_b64: str, fmt: str) -> Tuple[np.ndarray, Dict]:
+    raw = base64.b64decode(texte_b64)
+    if fmt.endswith(".z"):
+        raw = zlib.decompress(raw)
+        fmt = fmt[:-2]
+    if not fmt.lower().startswith(".fits"):
+        raise ValueError(f"format {fmt or 'inconnu'} (FITS attendu)")
+    return decode_fits(raw)
+
+
+def j2000_vers_date(ra_h: float, dec_deg: float, quand: Optional[float] = None) -> Tuple[float, float]:
+    """Précession J2000 -> équinoxe du jour (les montures INDI travaillent « à la date »)."""
+    from astropy.coordinates import FK5
+    from astropy.time import Time
+    c = SkyCoord(ra=ra_h * 15 * u.deg, dec=dec_deg * u.deg, frame=FK5(equinox="J2000"))
+    t = Time(quand, format="unix") if quand else Time.now()
+    n = c.transform_to(FK5(equinox=t))
+    return float(n.ra.deg) / 15.0, float(n.dec.deg)
+
+
+def date_vers_j2000(ra_h: float, dec_deg: float, quand: Optional[float] = None) -> Tuple[float, float]:
+    from astropy.coordinates import FK5
+    from astropy.time import Time
+    t = Time(quand, format="unix") if quand else Time.now()
+    c = SkyCoord(ra=ra_h * 15 * u.deg, dec=dec_deg * u.deg, frame=FK5(equinox=t))
+    n = c.transform_to(FK5(equinox="J2000"))
+    return float(n.ra.deg) / 15.0, float(n.dec.deg)
+
+
+
 class MasterIndiClient:
     """Client INDI minimal envoyant du XML sur la socket 7624."""
 
@@ -683,6 +811,16 @@ class MasterIndiClient:
         self.mount_coords: Dict[str, Tuple[str, float, float]] = {}
         # appareil -> port série annoncé par son pilote (DEVICE_PORT)
         self.device_ports: Dict[str, str] = {}
+        # appareil -> type annoncé par le pilote (DRIVER_INTERFACE : 1 monture, 2 caméra, 8 focuser, 32 dôme…)
+        self.device_interfaces: Dict[str, int] = {}
+        # (appareil, propriété) -> état INDI (Idle / Ok / Busy / Alert) et valeurs lues
+        self.prop_states: Dict[Tuple[str, str], str] = {}
+        self.numbers: Dict[Tuple[str, str], Dict[str, float]] = {}
+        self.switches: Dict[Tuple[str, str], Dict[str, str]] = {}
+        # appareil -> dernier message du pilote (heure, texte) : explique un refus de GoTo par exemple
+        self.last_message: Dict[str, Tuple[float, str]] = {}
+        # caméras dont on reçoit les images : appareil -> file des images (données, en-tête FITS)
+        self._frame_queues: Dict[str, "queue.Queue"] = {}
         self._listener_thread: Optional[threading.Thread] = None
 
     @property
@@ -702,6 +840,9 @@ class MasterIndiClient:
                 self._connected = True
                 self.device_states.clear()
                 self.device_drivers.clear()
+                self.prop_states.clear()
+                self.numbers.clear()
+                self.switches.clear()
             
             # Démarrer le thread d'écoute en arrière-plan
             self._listener_thread = threading.Thread(target=self._listen_loop, daemon=True)
@@ -737,105 +878,20 @@ class MasterIndiClient:
                 self._connected = False
 
     def _listen_loop(self) -> None:
+        """Lit le flux XML du serveur INDI : états, positions, ports, messages et images FITS.
+
+        XMLPullParser garde le texte des grandes images en morceaux et ne les recolle qu'une fois :
+        une image pleine taille d'une ASI178MM fait 17 Mo en base64.
+        """
         import xml.etree.ElementTree as ET
 
-        class IndiStreamTarget:
-            def __init__(self, callback):
-                self.callback = callback
-                self.stack = []
+        def nouveau_lecteur():
+            p = ET.XMLPullParser(events=("start", "end"))
+            p.feed("<racine>")
+            return p
 
-            def start(self, tag, attrib):
-                if tag == "root":
-                    return
-                elem = ET.Element(tag, attrib)
-                if self.stack:
-                    self.stack[-1].append(elem)
-                self.stack.append(elem)
-
-            def end(self, tag):
-                if tag == "root":
-                    return
-                if not self.stack:
-                    return
-                elem = self.stack.pop()
-                if not self.stack:
-                    try:
-                        self.callback(elem)
-                    except Exception as e:
-                        logger.debug("Error in element callback: %s", e)
-
-            def data(self, data):
-                if self.stack:
-                    if self.stack[-1].text:
-                        self.stack[-1].text += data
-                    else:
-                        self.stack[-1].text = data
-
-        def handle_element(elem: ET.Element):
-            if elem.tag in ("defSwitchVector", "setSwitchVector"):
-                device = elem.get("device")
-                name = elem.get("name")
-                state = elem.get("state")
-                if not device or not name or not state:
-                    return
-                if name == "CONNECTION":
-                    connect_on = False
-                    disconnect_on = False
-                    for child in elem:
-                        if child.tag in ("defSwitch", "oneSwitch"):
-                            child_name = child.get("name")
-                            val = (child.text or "").strip()
-                            if child_name == "CONNECT" and val == "On":
-                                connect_on = True
-                            elif child_name == "DISCONNECT" and val == "On":
-                                disconnect_on = True
-                    if connect_on:
-                        if state == "Ok":
-                            self.device_states[device] = "Connected"
-                        elif state == "Alert":
-                            self.device_states[device] = "Failed"
-                        elif state == "Busy":
-                            self.device_states[device] = "Connecting"
-                    elif disconnect_on:
-                        if state == "Ok":
-                            self.device_states[device] = "Disconnected"
-            elif elem.tag in ("defNumberVector", "setNumberVector"):
-                device = elem.get("device")
-                if not device or elem.get("name") != "EQUATORIAL_EOD_COORD":
-                    return
-                old = self.mount_coords.get(device, ("Idle", 0.0, 0.0))
-                ra, dec = old[1], old[2]
-                for child in elem:
-                    try:
-                        if child.get("name") == "RA":
-                            ra = float((child.text or "").strip())
-                        elif child.get("name") == "DEC":
-                            dec = float((child.text or "").strip())
-                    except ValueError:
-                        pass
-                self.mount_coords[device] = (elem.get("state") or old[0], ra, dec)
-            elif elem.tag in ("defTextVector", "setTextVector"):
-                device = elem.get("device")
-                name = elem.get("name")
-                if not device or not name:
-                    return
-                if name == "DRIVER_INFO":
-                    for child in elem:
-                        if child.tag in ("defText", "oneText") and child.get("name") == "DRIVER_EXEC":
-                            driver_exec = (child.text or "").strip()
-                            self.device_drivers[device] = driver_exec
-                elif name == "DEVICE_PORT":
-                    for child in elem:
-                        if child.tag in ("defText", "oneText") and child.get("name") == "PORT":
-                            self.device_ports[device] = (child.text or "").strip()
-
-        target = IndiStreamTarget(handle_element)
-        parser = ET.XMLParser(target=target)
-        try:
-            parser.feed("<root>")
-        except Exception:
-            pass
-
+        parser = nouveau_lecteur()
+        profondeur = 0
         while True:
             with self._lock:
                 sock = self._sock
@@ -843,20 +899,28 @@ class MasterIndiClient:
             if not (sock and connected):
                 break
             try:
-                data = sock.recv(4096)
+                data = sock.recv(262144)
                 if not data:
                     with self._lock:
                         self._connected = False
                     break
                 try:
                     parser.feed(data)
-                except ET.ParseError:
-                    target = IndiStreamTarget(handle_element)
-                    parser = ET.XMLParser(target=target)
-                    try:
-                        parser.feed("<root>")
-                    except Exception:
-                        pass
+                    for ev, el in parser.read_events():
+                        if ev == "start":
+                            profondeur += 1
+                            continue
+                        profondeur -= 1
+                        if profondeur == 1:
+                            try:
+                                self._handle_element(el)
+                            except Exception as e:
+                                logger.debug("INDI : élément illisible (%s)", e)
+                            el.clear()
+                except ET.ParseError as e:
+                    logger.debug("INDI : flux XML abîmé (%s), lecture reprise", e)
+                    parser = nouveau_lecteur()
+                    profondeur = 0
             except socket.timeout:
                 continue
             except Exception as e:
@@ -864,6 +928,80 @@ class MasterIndiClient:
                 with self._lock:
                     self._connected = False
                 break
+
+    def _handle_element(self, elem) -> None:
+        tag = elem.tag
+        device = elem.get("device") or ""
+        name = elem.get("name") or ""
+        if tag == "message":
+            if device and elem.get("message"):
+                self.last_message[device] = (time.time(), elem.get("message"))
+            return
+        if tag == "delProperty":
+            for d in (self.prop_states, self.numbers, self.switches):
+                for k in [k for k in d if k[0] == device and (not name or k[1] == name)]:
+                    del d[k]
+            return
+        if not (tag.endswith("Vector") and tag[:3] in ("def", "set")) or not device or not name:
+            return
+        key = (device, name)
+        state = elem.get("state")
+        if state:
+            self.prop_states[key] = state
+        if elem.get("message"):
+            self.last_message[device] = (time.time(), elem.get("message"))
+
+        if tag in ("defSwitchVector", "setSwitchVector"):
+            vals = self.switches.setdefault(key, {})
+            for child in elem:
+                if child.get("name"):
+                    vals[child.get("name")] = (child.text or "").strip()
+            if name == "CONNECTION" and state:
+                if vals.get("CONNECT") == "On":
+                    if state == "Ok":
+                        self.device_states[device] = "Connected"
+                    elif state == "Alert":
+                        self.device_states[device] = "Failed"
+                    elif state == "Busy":
+                        self.device_states[device] = "Connecting"
+                elif vals.get("DISCONNECT") == "On" and state == "Ok":
+                    self.device_states[device] = "Disconnected"
+        elif tag in ("defNumberVector", "setNumberVector"):
+            vals_n = self.numbers.setdefault(key, {})
+            for child in elem:
+                txt = (child.text or "").strip()
+                try:
+                    vals_n[child.get("name")] = float(txt)
+                except (TypeError, ValueError):
+                    vals_n[child.get("name")] = _sexagesimal(txt)
+            if name == "EQUATORIAL_EOD_COORD":
+                old = self.mount_coords.get(device, ("Idle", 0.0, 0.0))
+                ra = vals_n.get("RA", old[1])
+                dec = vals_n.get("DEC", old[2])
+                self.mount_coords[device] = (state or old[0], ra, dec)
+        elif tag in ("defTextVector", "setTextVector"):
+            for child in elem:
+                if name == "DRIVER_INFO" and child.get("name") == "DRIVER_EXEC":
+                    self.device_drivers[device] = (child.text or "").strip()
+                elif name == "DRIVER_INFO" and child.get("name") == "DRIVER_INTERFACE":
+                    try:
+                        self.device_interfaces[device] = int((child.text or "0").strip())
+                    except ValueError:
+                        pass
+                elif name == "DEVICE_PORT" and child.get("name") == "PORT":
+                    self.device_ports[device] = (child.text or "").strip()
+        elif tag == "setBLOBVector":
+            q = self._frame_queues.get(device)
+            if q is None:
+                return
+            for child in elem:
+                texte = (child.text or "").strip()
+                if not texte:
+                    continue
+                try:
+                    q.put(_decoder_blob(texte, child.get("format", "")))
+                except Exception as e:
+                    logger.warning("Image de %s illisible : %s", device, e)
 
     # --- Commandes de haut niveau ---------------------------------------
 
@@ -885,10 +1023,12 @@ class MasterIndiClient:
 
     def move_focus_absolute(self, position: int, device: str) -> None:
         self._send(
-            f'<newNumberVector device="{device}" name="FOCUS_ABS_POS">'
-            f'<oneNumber name="FOCUS_ABSOLUTE_POSITION">{position}</oneNumber>'
+            f'<newNumberVector device="{_xml_attr(device)}" name="ABS_FOCUS_POSITION">'
+            f'<oneNumber name="FOCUS_ABSOLUTE_POSITION">{int(position)}</oneNumber>'
             f'</newNumberVector>'
         )
+        # Marqué « en mouvement » tout de suite : wait_idle n'attend pas la réponse du pilote pour rien
+        self.prop_states[(device, "ABS_FOCUS_POSITION")] = "Busy"
 
     def set_coord_action(self, device: str, action: str) -> None:
         """Arme ON_COORD_SET avant d'envoyer des coordonnees.
@@ -963,6 +1103,13 @@ class MasterIndiClient:
             f'</newSwitchVector>'
         )
 
+    def park(self, device: str, parquer: bool) -> None:
+        """Parque (True) ou déparque (False) la monture."""
+        self._send(
+            f'<newSwitchVector device="{_xml_attr(device)}" name="TELESCOPE_PARK">'
+            f'<oneSwitch name="{"PARK" if parquer else "UNPARK"}">On</oneSwitch></newSwitchVector>'
+        )
+
     def abort_slew(self, device: str) -> None:
         self._send(
             f'<newSwitchVector device="{device}" name="TELESCOPE_ABORT_MOTION">'
@@ -985,7 +1132,7 @@ class MasterIndiClient:
 
     def slew_dome_azimuth(self, azimuth: float, device: str) -> None:
         self._send(
-            f'<newNumberVector device="{device}" name="DOME_POSITION">'
+            f'<newNumberVector device="{device}" name="ABS_DOME_POSITION">'
             f'<oneNumber name="DOME_ABSOLUTE_POSITION">{azimuth:.2f}</oneNumber>'
             f'</newNumberVector>'
         )
@@ -1005,6 +1152,151 @@ class MasterIndiClient:
             f'<newSwitchVector device="{device}" name="DOME_ABORT_MOTION">'
             f'<oneSwitch name="ABORT">On</oneSwitch></newSwitchVector>'
         )
+
+    # --- Lecture d'état ---------------------------------------------------
+
+    def number(self, device: str, prop: str, elem: str) -> Optional[float]:
+        return self.numbers.get((device, prop), {}).get(elem)
+
+    def switch_on(self, device: str, prop: str, elem: str) -> Optional[bool]:
+        v = self.switches.get((device, prop), {}).get(elem)
+        return None if v is None else v == "On"
+
+    def has_property(self, device: str, prop: str) -> bool:
+        return (device, prop) in self.prop_states
+
+    def is_parked(self, device: str) -> Optional[bool]:
+        """True si la monture est parquée, None si son pilote ne le dit pas."""
+        return self.switch_on(device, "TELESCOPE_PARK", "PARK")
+
+    def driver_message(self, device: str, max_age_s: float = 30.0) -> str:
+        t, txt = self.last_message.get(device, (0.0, ""))
+        return txt if time.time() - t <= max_age_s else ""
+
+    def wait_idle(self, device: str, prop: str, should_continue: Callable[[], bool],
+                  timeout_s: float = 60.0) -> str:
+        """Attend qu'une propriété ne soit plus « Busy » : « ok », « alerte », « delai » ou « arret »."""
+        t0 = time.time()
+        time.sleep(0.3)  # laisser au pilote le temps de passer à Busy
+        while True:
+            if not should_continue():
+                return "arret"
+            etat = self.prop_states.get((device, prop), "Idle")
+            if etat == "Alert":
+                return "alerte"
+            if etat != "Busy":
+                return "ok"
+            if time.time() - t0 > timeout_s:
+                return "delai"
+            time.sleep(0.1)
+
+    # --- Caméras ------------------------------------------------------------
+
+    def prepare_camera(self, device: str) -> None:
+        """Demande les images de cette caméra et les fait envoyer au client (pas seulement sur disque)."""
+        self._frame_queues.setdefault(device, queue.Queue())
+        self._send(f'<enableBLOB device="{_xml_attr(device)}">Also</enableBLOB>')
+        if self.switch_on(device, "CCD_UPLOAD_MODE", "UPLOAD_LOCAL"):
+            self._send(
+                f'<newSwitchVector device="{_xml_attr(device)}" name="CCD_UPLOAD_MODE">'
+                f'<oneSwitch name="UPLOAD_CLIENT">Off</oneSwitch>'
+                f'<oneSwitch name="UPLOAD_LOCAL">Off</oneSwitch>'
+                f'<oneSwitch name="UPLOAD_BOTH">On</oneSwitch></newSwitchVector>'
+            )
+
+    def set_binning(self, device: str, binning: int) -> None:
+        if self.has_property(device, "CCD_BINNING"):
+            self._send(
+                f'<newNumberVector device="{_xml_attr(device)}" name="CCD_BINNING">'
+                f'<oneNumber name="HOR_BIN">{int(binning)}</oneNumber>'
+                f'<oneNumber name="VER_BIN">{int(binning)}</oneNumber></newNumberVector>'
+            )
+
+    def capture(self, device: str, seconds: float, should_continue: Callable[[], bool] = lambda: True,
+                timeout_extra_s: float = 60.0,
+                progress: Optional[Callable[[float], None]] = None) -> Optional[Tuple[np.ndarray, Dict]]:
+        """Pose de `seconds` secondes et attente de l'image : (données (H, W) float32, en-tête FITS).
+
+        Renvoie None si l'arrêt est demandé (la pose est alors interrompue).
+        Lève RuntimeError si la caméra refuse la pose, TimeoutError si l'image n'arrive pas.
+        """
+        if not device:
+            raise RuntimeError("aucune caméra choisie pour ce rôle")
+        if not self.connected:
+            raise RuntimeError("pas connecté au serveur INDI")
+        if self.device_states.get(device) != "Connected":
+            raise RuntimeError(f"{device} n'est pas connectée (onglet Matériel, bouton CONNECTER)")
+        if device not in self._frame_queues:
+            self.prepare_camera(device)
+            time.sleep(0.2)
+        q = self._frame_queues[device]
+        while not q.empty():  # images d'avant (prises par un autre logiciel)
+            q.get_nowait()
+        seconds = max(float(seconds), 0.001)
+        self.prop_states[(device, "CCD_EXPOSURE")] = "Busy"
+        self.set_exposure(seconds, device)
+        t0 = time.time()
+        fin = t0 + seconds + timeout_extra_s
+        while time.time() < fin:
+            if not should_continue():
+                self.abort_exposure(device)
+                return None
+            try:
+                return q.get(timeout=0.1)
+            except queue.Empty:
+                pass
+            if progress is not None:
+                progress(min(time.time() - t0, seconds))
+            if self.prop_states.get((device, "CCD_EXPOSURE")) == "Alert":
+                msg = self.driver_message(device)
+                raise RuntimeError(f"{device} : la pose a échoué" + (f" ({msg})" if msg else ""))
+            if not self.connected:
+                raise RuntimeError("liaison INDI perdue pendant la pose")
+        raise TimeoutError(f"{device} : pas d'image reçue {seconds + timeout_extra_s:.0f} s après le début de la pose")
+
+    def abort_exposure(self, device: str) -> None:
+        self._send(
+            f'<newSwitchVector device="{_xml_attr(device)}" name="CCD_ABORT_EXPOSURE">'
+            f'<oneSwitch name="ABORT">On</oneSwitch></newSwitchVector>'
+        )
+
+    # --- Impulsions de guidage ------------------------------------------------
+
+    MAX_PULSE_MS = 5000.0
+
+    def pulse(self, device: str, ns_ms: float, we_ms: float) -> float:
+        """Impulsions nord (>0) / sud (<0) et ouest (>0) / est (<0) en même temps ; renvoie la plus longue (ms)."""
+        ns_ms = float(np.clip(ns_ms, -self.MAX_PULSE_MS, self.MAX_PULSE_MS))
+        we_ms = float(np.clip(we_ms, -self.MAX_PULSE_MS, self.MAX_PULSE_MS))
+        d = _xml_attr(device)
+        duree = 0.0
+        if abs(ns_ms) >= 1:
+            self.prop_states[(device, "TELESCOPE_TIMED_GUIDE_NS")] = "Busy"
+            self._send(f'<newNumberVector device="{d}" name="TELESCOPE_TIMED_GUIDE_NS">'
+                       f'<oneNumber name="TIMED_GUIDE_N">{max(ns_ms, 0):.0f}</oneNumber>'
+                       f'<oneNumber name="TIMED_GUIDE_S">{max(-ns_ms, 0):.0f}</oneNumber></newNumberVector>')
+            duree = abs(ns_ms)
+        if abs(we_ms) >= 1:
+            self.prop_states[(device, "TELESCOPE_TIMED_GUIDE_WE")] = "Busy"
+            self._send(f'<newNumberVector device="{d}" name="TELESCOPE_TIMED_GUIDE_WE">'
+                       f'<oneNumber name="TIMED_GUIDE_W">{max(we_ms, 0):.0f}</oneNumber>'
+                       f'<oneNumber name="TIMED_GUIDE_E">{max(-we_ms, 0):.0f}</oneNumber></newNumberVector>')
+            duree = max(duree, abs(we_ms))
+        return duree
+
+    def wait_pulse(self, device: str, duree_ms: float, should_continue: Callable[[], bool]) -> None:
+        """Attend la fin des impulsions : durée écoulée, puis plus de propriété « Busy » (2 s au plus)."""
+        fin = time.time() + duree_ms / 1000.0
+        while time.time() < fin:
+            if not should_continue():
+                return
+            time.sleep(0.02)
+        t0 = time.time()
+        while time.time() - t0 < 2.0:
+            if all(self.prop_states.get((device, p)) != "Busy"
+                   for p in ("TELESCOPE_TIMED_GUIDE_NS", "TELESCOPE_TIMED_GUIDE_WE")):
+                return
+            time.sleep(0.02)
 
 
 
@@ -1180,8 +1472,10 @@ class TwirlEngine:
 
     @staticmethod
     def solve(
-        img_hw: np.ndarray, ra_deg: float, dec_deg: float, fov_deg: float = 0.5, abort_check: Callable[[], bool] = None
+        img_hw: np.ndarray, ra_deg: float, dec_deg: float, fov_deg: float = 0.5, abort_check: Callable[[], bool] = None,
+        delai_guide_s: float = 15.0, aveugle: bool = True,
     ) -> Optional[Dict]:
+        """Astrométrie : d'abord autour de la position attendue, puis (si aveugle) sur tout le ciel."""
         # Tenter d'abord la résolution locale via solve-field (Astrometry.net) si disponible
         try:
             import shutil
@@ -1231,7 +1525,7 @@ class TwirlEngine:
 
                     try:
                         logger.info("Astrometry.net: Hinted Solve (RA=%.2f, Dec=%.2f)...", ra_deg, dec_deg)
-                        run_process_interruptible(cmd_hinted, 15)
+                        run_process_interruptible(cmd_hinted, delai_guide_s)
                     except subprocess.TimeoutExpired:
                         logger.debug("Astrometry.net: Hinted Solve a expiré.")
 
@@ -1240,7 +1534,7 @@ class TwirlEngine:
 
                     wcs_path = os.path.join(tmpdir, "to_solve.wcs")
                     
-                    if not os.path.exists(wcs_path):
+                    if not os.path.exists(wcs_path) and aveugle:
                         logger.warning("Astrometry.net: Hinted Solve a échoué. Lancement du Blind Solve...")
                         cmd_blind = [
                             "solve-field", "--no-plots", "--no-verify-ext", "--overwrite", fits_path
@@ -1684,7 +1978,9 @@ class SlitDetectorWorker(QThread):
 # 14. AUTOGUIDAGE PID
 # ─────────────────────────────────────────────
 class GuiderWorker(QThread):
-    """Autoguidage PID avec arrêt coopératif rapide.
+    """Autoguidage PID du mode Simulation (ciel simulé, aucune impulsion envoyée).
+
+    En matériel réel, c'est GuidageFenteWorker qui guide sur les vraies images.
 
     - Convention d'images : (H, W) partout.
     - PID normalisé par dt (le temps de pose guide).
@@ -1846,20 +2142,11 @@ class GuiderWorker(QThread):
             self._prev_err_x = err_x
             self._prev_err_y = err_y
 
-            # Application correction
-            if self._mode is AppMode.HARDWARE and self._client.connected and IMAGES_CAMERAS_LUES:
-                # Appliquer signes de calibration
-                ms_x = cmd_x * self._calib.scale_ms_per_px * self._calib.sign_x
-                ms_y = cmd_y * self._calib.scale_ms_per_px * self._calib.sign_y
-                for m in self._mounts:
-                    self._client.pulse_guide(m, "X", ms_x)
-                    self._client.pulse_guide(m, "Y", ms_y)
-            else:
-                # SIMU : corriger directement sim_dx/sim_dy
-                self._sim_dx += cmd_x * 0.75
-                self._sim_dy += cmd_y * 0.75
-                self._drift_vx *= 0.98
-                self._drift_vy *= 0.98
+            # Correction appliquée au ciel simulé (en matériel réel, c'est GuidageFenteWorker qui guide)
+            self._sim_dx += cmd_x * 0.75
+            self._sim_dy += cmd_y * 0.75
+            self._drift_vx *= 0.98
+            self._drift_vy *= 0.98
 
             # Dans la fente ?
             in_slit = abs(err_x) <= SLIT_HALF_WIDTH_PX
@@ -1986,9 +2273,22 @@ class AutofocusWorker(QThread):
                 self._client.move_focus_absolute(target, self._device)
             focus_state.set_position(target)
             self.update_foc.emit(target)
-            self.msleep(600)
+            if self._mode is AppMode.HARDWARE:
+                fin = self._client.wait_idle(self._device, "ABS_FOCUS_POSITION", lambda: self._running, 120)
+                if fin == "alerte":
+                    self.log_sig.emit(f"  le focuser refuse la position {target}")
+                    continue
+                if fin == "delai":
+                    self.log_sig.emit("  le focuser n'a pas fini son mouvement en 2 min : autofocus arrêté")
+                    break
+            else:
+                self.msleep(600)
 
-            roi = self._roi_provider()
+            try:
+                roi = self._roi_provider()
+            except Exception as exc:
+                self.log_sig.emit(f"  image impossible : {exc}")
+                break
             if roi is None:
                 continue
 
@@ -2008,8 +2308,14 @@ class AutofocusWorker(QThread):
             score_arr = np.asarray(scores, dtype=float)
             p0 = [-1.0, pos_arr[int(np.argmax(score_arr))], float(np.max(score_arr))]
             popt, _ = curve_fit(self._parabola, pos_arr, score_arr, p0=p0, maxfev=5000)
-            best_pos = int(np.clip(popt[1], positions[0], positions[-1]))
-            self.log_sig.emit(f" Focus optimal (fit parabolique) : {best_pos}")
+            ecart = (float(score_arr.max()) - float(score_arr.min())) / max(abs(float(np.median(score_arr))), 1e-9)
+            if popt[0] >= 0 or not (positions[0] < popt[1] < positions[-1]) or ecart < 0.05:
+                self.log_sig.emit(" Courbe sans sommet net (scores presque égaux ou meilleur point au bord) : "
+                                  f"focuser remis à {self._start_pos}. Vérifier la zone choisie et la pose.")
+                best_pos = self._start_pos
+            else:
+                best_pos = int(round(popt[1]))
+                self.log_sig.emit(f" Focus optimal (fit parabolique) : {best_pos}")
         except Exception as exc:
             logger.warning("Fit parabolique : %s", exc)
             best_pos = positions[int(np.argmax(scores))]
@@ -2018,8 +2324,1080 @@ class AutofocusWorker(QThread):
         focus_state.set_position(best_pos)
         if self._mode is AppMode.HARDWARE:
             self._client.move_focus_absolute(best_pos, self._device)
+            # Attendre l'arrivée : une pose lancée juste après serait prise en plein mouvement
+            fin = self._client.wait_idle(self._device, "ABS_FOCUS_POSITION", lambda: self._running, 120)
+            if fin != "ok":
+                self.log_sig.emit(f"  le focuser n'a pas confirmé la position {best_pos} ({fin})")
         self.update_foc.emit(best_pos)
         self.finished_sig.emit(best_pos)
+
+
+# ─────────────────────────────────────────────
+# 15 bis. VISION ET GUIDAGE SUR LA FENTE (repris de Spectro Ekos)
+# ─────────────────────────────────────────────
+# Mêmes calculs que le module Spectro Ekos (essayés avec son simulateur) : étoiles, fente,
+# étoile à cheval sur la fente, étalonnage loin de la fente, mise sur la fente et maintien.
+
+@dataclass
+class Star:
+    x: float
+    y: float
+    flux: float
+    peak: float
+    fwhm: float
+    snr: float
+
+
+def background(img: np.ndarray) -> Tuple[float, float]:
+    """Fond de ciel et bruit (médiane, écart robuste)."""
+    sub = img[:: max(1, img.shape[0] // 256), :: max(1, img.shape[1] // 256)]
+    med = float(np.median(sub))
+    mad = float(np.median(np.abs(sub - med))) * 1.4826
+    return med, max(mad, 1e-3)
+
+
+def find_stars(img: np.ndarray, sigma: float = 6.0, max_stars: int = 30,
+               mask: Optional[np.ndarray] = None) -> List[Star]:
+    """Étoiles les plus brillantes, triées par flux décroissant."""
+    sm = ndimage.gaussian_filter(img.astype(np.float32), 1.0)
+    bg = ndimage.median_filter(sm[::4, ::4], size=9)
+    bg = ndimage.zoom(bg, (img.shape[0] / bg.shape[0], img.shape[1] / bg.shape[1]), order=1)
+    bg = bg[: img.shape[0], : img.shape[1]]
+    resid = sm - bg
+    _, noise = background(resid)
+    det = resid > sigma * noise
+    if mask is not None:
+        det &= ~mask
+    lab, n = ndimage.label(det)
+    if n == 0:
+        return []
+    raw = img.astype(np.float32) - bg
+    stars: List[Star] = []
+    objs = ndimage.find_objects(lab)
+    for i, sl in enumerate(objs, start=1):
+        if sl is None:
+            continue
+        h = sl[0].stop - sl[0].start
+        w = sl[1].stop - sl[1].start
+        if h < 2 or w < 2 or h > img.shape[0] / 3 or w > img.shape[1] / 3:
+            continue  # pixel chaud, ou grande structure (bord de fente éclairé)
+        if max(h, w) > 4 * min(h, w):
+            continue  # trop allongé : ce n'est pas une étoile
+        cut = np.clip(raw[sl] * (lab[sl] == i), 0, None)
+        flux = float(cut.sum())
+        if flux <= 0:
+            continue
+        yy, xx = np.indices(cut.shape)
+        cy = float((yy * cut).sum() / flux) + sl[0].start
+        cx = float((xx * cut).sum() / flux) + sl[1].start
+        peak = float(cut.max())
+        area = float((cut > peak / 2).sum())
+        fwhm = 2.0 * math.sqrt(area / math.pi)
+        snr = flux / (noise * math.sqrt(max(cut.size, 1)))
+        stars.append(Star(cx, cy, flux, peak, fwhm, snr))
+    stars.sort(key=lambda s: s.flux, reverse=True)
+    return stars[:max_stars]
+
+
+def refine_centroid(img: np.ndarray, x: float, y: float, radius: int = 10,
+                    weight_mask: Optional[np.ndarray] = None) -> Optional[Tuple[float, float, float]]:
+    """Barycentre dans une fenêtre autour de (x, y). Renvoie (x, y, flux)."""
+    h, w = img.shape
+    x0, x1 = int(max(0, round(x) - radius)), int(min(w, round(x) + radius + 1))
+    y0, y1 = int(max(0, round(y) - radius)), int(min(h, round(y) + radius + 1))
+    if x1 - x0 < 3 or y1 - y0 < 3:
+        return None
+    win = img[y0:y1, x0:x1].astype(np.float32)
+    ring = np.concatenate([win[0], win[-1], win[:, 0], win[:, -1]])
+    bgv = float(np.median(ring))
+    noise = float(np.median(np.abs(ring - bgv))) * 1.4826 + 1e-3
+    v = win - bgv
+    v[v < 3 * noise] = 0
+    if weight_mask is not None:
+        v = v * weight_mask[y0:y1, x0:x1]
+    s = float(v.sum())
+    if s <= 10 * noise:
+        return None
+    yy, xx = np.indices(v.shape)
+    return float((xx * v).sum() / s) + x0, float((yy * v).sum() / s) + y0, s
+
+
+# ================================================================ fente
+@dataclass
+class Slit:
+    """Fente vue comme une droite : un point, un angle, une largeur (pixels)."""
+    x: float
+    y: float
+    angle_deg: float          # angle de la fente par rapport à l'axe vertical de l'image
+    width: float = 3.0
+    length: float = 0.0
+    dark: bool = True         # fente sombre sur fond éclairé (cas habituel)
+
+    @property
+    def u(self) -> np.ndarray:
+        """Vecteur unité le long de la fente."""
+        a = math.radians(self.angle_deg)
+        return np.array([math.sin(a), math.cos(a)])
+
+    @property
+    def n(self) -> np.ndarray:
+        """Vecteur unité perpendiculaire à la fente."""
+        a = math.radians(self.angle_deg)
+        return np.array([math.cos(a), -math.sin(a)])
+
+    def decompose(self, x: float, y: float) -> Tuple[float, float]:
+        """Écart d'un point à la fente : (travers, long) en pixels."""
+        d = np.array([x - self.x, y - self.y])
+        return float(d @ self.n), float(d @ self.u)
+
+    def point(self, along: float, across: float = 0.0) -> Tuple[float, float]:
+        p = np.array([self.x, self.y]) + along * self.u + across * self.n
+        return float(p[0]), float(p[1])
+
+    def band_mask(self, shape: Tuple[int, int], extra: float = 1.0) -> np.ndarray:
+        """Masque des pixels couverts par la fente (largeur + marge)."""
+        yy, xx = np.indices(shape)
+        dist = (xx - self.x) * self.n[0] + (yy - self.y) * self.n[1]
+        return np.abs(dist) <= self.width / 2.0 + extra
+
+    def ends(self, shape: Tuple[int, int]) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+        half = self.length / 2 if self.length > 0 else max(shape) * 0.6
+        return self.point(-half), self.point(half)
+
+
+def detect_slit(img: np.ndarray, hint: Optional[Slit] = None) -> Optional[Slit]:
+    """Cherche la fente : droite fine, longue, plus sombre (ou plus claire) que le fond.
+
+    1. Angle par transformée de Hough sur l'image lissée (les étoiles s'effacent).
+    2. Position et largeur affinées sur le profil perpendiculaire (moyenne le long
+       de la fente), au dixième de pixel.
+    """
+    from skimage.feature import canny
+    from skimage.transform import hough_line, hough_line_peaks
+
+    f = img.astype(np.float32)
+    p1, p99 = np.percentile(f, [1, 99.5])
+    norm = np.clip((f - p1) / max(p99 - p1, 1.0), 0, 1)
+    # Les étoiles sont petites : un filtre médian les retire sans abîmer la fente
+    clean = ndimage.median_filter(norm, size=5)
+    smooth = ndimage.gaussian_filter(clean, 1.5)
+
+    angles = np.deg2rad(np.linspace(-89.5, 90, 360))
+    if hint is not None:
+        a0 = hint.angle_deg
+        angles = np.deg2rad(np.linspace(a0 - 10, a0 + 10, 81))
+    edges = canny(smooth, sigma=1.0, low_threshold=0.03, high_threshold=0.1)
+    if edges.sum() < 20:
+        return None
+    hspace, theta, dist = hough_line(edges, theta=angles)
+    _, th_peaks, d_peaks = hough_line_peaks(hspace, theta, dist, num_peaks=6,
+                                            threshold=0.3 * hspace.max())
+    if len(th_peaks) == 0:
+        return None
+
+    best: Optional[Slit] = None
+    best_score = 0.0
+    tried = set()
+    for th in th_peaks:
+        # hough_line : x*cos(th) + y*sin(th) = d ; la droite a pour direction (-sin, cos)
+        ang = round(-math.degrees(th), 1)
+        if ang in tried:
+            continue
+        tried.add(ang)
+        cand = _fit_slit_profile(clean, ang)
+        if cand is not None and cand[1] > best_score:
+            best, best_score = cand[0], cand[1]
+    if best is None:
+        return None
+    best.angle_deg = _norm_angle(best.angle_deg)
+    _refine_slit(clean, best)
+    return best
+
+
+def _refine_slit(img: np.ndarray, sl: Slit) -> None:
+    """Affine la position en travers et la largeur sur l'image d'origine (pas de rotation)."""
+    h, w = img.shape
+    yy, xx = np.indices((h, w))
+    d = (xx - sl.x) * sl.n[0] + (yy - sl.y) * sl.n[1]
+    al = (xx - sl.x) * sl.u[0] + (yy - sl.y) * sl.u[1]
+    span = 2 * sl.width + 6
+    lim = sl.length * 0.4 if sl.length > 20 else max(h, w)
+    sel = (np.abs(d) <= span) & (np.abs(al) <= lim)
+    if sel.sum() < 50:
+        return
+    db = np.round(d[sel] * 5) / 5
+    vals = img[sel]
+    bins = np.unique(db)
+    prof = np.array([np.median(vals[db == b]) for b in bins])
+    outer = np.abs(bins) >= sl.width + 2
+    if outer.sum() < 4:
+        return
+    base = float(np.median(prof[outer]))
+    dip = (base - prof) if sl.dark else (prof - base)
+    core = np.abs(bins) <= sl.width + 1.5
+    wgt = np.clip(dip * core, 0, None)
+    if wgt.sum() <= 0:
+        return
+    corr = float((bins * wgt).sum() / wgt.sum())
+    sl.x += corr * sl.n[0]
+    sl.y += corr * sl.n[1]
+    depth = float(wgt.max())
+    if depth > 0:
+        sl.width = float(np.clip(wgt.sum() * 0.2 / depth, 1.0, 50.0))
+
+
+def _norm_angle(a: float) -> float:
+    while a > 90:
+        a -= 180
+    while a <= -90:
+        a += 180
+    return a
+
+
+def _fit_slit_profile(img: np.ndarray, angle_deg: float) -> Optional[Tuple[Slit, float]]:
+    """Fait tourner l'image pour mettre la fente verticale et lit le profil horizontal."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return _fit_slit_profile_(img, angle_deg)
+
+
+def _fit_slit_profile_(img: np.ndarray, angle_deg: float) -> Optional[Tuple[Slit, float]]:
+    h, w = img.shape
+    rot = ndimage.rotate(img, -angle_deg, reshape=False, order=1, mode="nearest")
+    valid = ndimage.rotate(np.ones_like(img), -angle_deg, reshape=False, order=0, cval=0) > 0.5
+    m = np.where(valid, rot, np.nan)
+    with np.errstate(invalid="ignore"):
+        prof = np.nanmedian(m, axis=0)
+    cols = np.where(np.isfinite(prof))[0]
+    if len(cols) < 20:
+        return None
+    prof = np.interp(np.arange(w), cols, prof[cols])
+    base = ndimage.median_filter(prof, size=41, mode="nearest")
+    resid = prof - base
+    noise = float(np.median(np.abs(resid - np.median(resid)))) * 1.4826 + 1e-4
+    results = []
+    for dark in (True, False):
+        r = -resid if dark else resid
+        i = int(np.argmax(r[5:-5])) + 5
+        depth = float(r[i])
+        if depth < 6 * noise:
+            continue
+        half = depth / 2
+        lo = i
+        while lo > 0 and r[lo] > half:
+            lo -= 1
+        hi = i
+        while hi < w - 1 and r[hi] > half:
+            hi += 1
+        width = float(max(hi - lo - 1, 1))
+        # sous-pixel : parabole sur les 3 points du creux
+        a, b, c = r[i - 1], r[i], r[i + 1]
+        den = a - 2 * b + c
+        frac = 0.5 * (a - c) / den if abs(den) > 1e-9 else 0.0
+        xr = i + float(np.clip(frac, -0.5, 0.5))
+        # longueur : partie de la colonne où le creux est visible
+        col = m[:, int(round(xr))]
+        side = np.nanmedian(m[:, max(0, int(xr - 3 * width - 3)):int(xr - 2 * width)], axis=1) \
+            if xr > 3 * width + 3 else np.nanmedian(m[:, int(xr + 2 * width):int(xr + 3 * width + 3)], axis=1)
+        contrast = (side - col) if dark else (col - side)
+        rows = np.where(np.nan_to_num(contrast, nan=0.0) > half)[0]
+        if len(rows) < 10:
+            continue
+        y0r, y1r = float(rows.min()), float(rows.max())
+        length = y1r - y0r
+        ymid = (y0r + y1r) / 2
+        # retour dans le repère de l'image d'origine
+        cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
+        a = math.radians(angle_deg)
+        dx, dy = xr - cx, ymid - cy
+        x0 = cx + dx * math.cos(a) + dy * math.sin(a)
+        y0 = cy - dx * math.sin(a) + dy * math.cos(a)
+        score = depth / noise * math.sqrt(max(length, 1))
+        results.append((Slit(x0, y0, angle_deg, width, length, dark), score))
+    if not results:
+        return None
+    return max(results, key=lambda t: t[1])
+
+
+def slit_from_points(p1: Tuple[float, float], p2: Tuple[float, float], width: float = 3.0) -> Slit:
+    """Fente posée à la main : deux clics sur ses extrémités."""
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    ang = _norm_angle(math.degrees(math.atan2(dx, dy)))
+    return Slit((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2, ang, width, math.hypot(dx, dy))
+
+
+# ================================================================ étoile dans la fente
+@dataclass
+class SlitMeasure:
+    x: float
+    y: float
+    across: float             # écart perpendiculaire à la fente (px), + = côté n
+    along: float              # écart le long de la fente (px)
+    flux: float
+    in_slit: bool
+
+
+def measure_on_slit(img: np.ndarray, slit: Slit, guess: Tuple[float, float],
+                    radius: int = 12) -> Optional[SlitMeasure]:
+    """Position de l'étoile même quand elle est dans la fente.
+
+    La lumière qui passe dans la fente disparaît : on ne voit que les « ailes »
+    de chaque côté. Deux mesures :
+    - une étoile en cloche ajustée sur les pixels visibles (hors fente) ;
+    - quand l'étoile est à cheval, la comparaison de la lumière qui déborde à
+      gauche et à droite, convertie en écart.
+    Renvoie None si rien n'est visible (étoile entièrement dans la fente, ou perdue).
+    """
+    h, w = img.shape
+    gx, gy = guess
+    g_across, _ = slit.decompose(gx, gy)
+    if abs(g_across) > radius + slit.width:
+        # loin de la fente : barycentre classique
+        r = refine_centroid(img, gx, gy, radius)
+        if r is None:
+            return None
+        r2 = refine_centroid(img, r[0], r[1], radius) or r
+        a, b = slit.decompose(r2[0], r2[1])
+        return SlitMeasure(r2[0], r2[1], a, b, r2[2], False)
+
+    x0, x1 = int(max(0, round(gx) - radius)), int(min(w, round(gx) + radius + 1))
+    y0, y1 = int(max(0, round(gy) - radius)), int(min(h, round(gy) + radius + 1))
+    if x1 - x0 < 5 or y1 - y0 < 5:
+        return None
+    win = img[y0:y1, x0:x1].astype(np.float64)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    d = (xx - slit.x) * slit.n[0] + (yy - slit.y) * slit.n[1]
+    al = (xx - slit.x) * slit.u[0] + (yy - slit.y) * slit.u[1]
+    outside = np.abs(d) > slit.width / 2.0 + 0.6
+    if outside.sum() < 10:
+        return None
+    # fond : pixels hors fente les plus éloignés de l'étoile
+    far = outside & (np.hypot(xx - gx, yy - gy) > radius * 0.75)
+    ref = win[far] if far.sum() > 8 else win[outside]
+    bgv = float(np.median(ref))
+    noise = float(np.median(np.abs(ref - bgv))) * 1.4826 + 1e-3
+    v = win - bgv
+    # position le long de la fente : barycentre des ailes
+    vw = np.where(outside & (v > 3 * noise), v, 0.0)
+    flux = float(vw.sum())
+    if flux <= 15 * noise:
+        return None
+    along = float((al * vw).sum() / flux)
+    from scipy.optimize import curve_fit
+
+    # étoile en cloche ajustée en 2D sur les pixels visibles (hors fente)
+    xs, ys, vs = xx[outside].astype(float), yy[outside].astype(float), v[outside]
+    s_x, s_y = float(gx), float(gy)
+    pos_w = np.clip(vs, 0, None)
+    if pos_w.sum() > 0:
+        s_x = float((xs * pos_w).sum() / pos_w.sum())
+        s_y = float((ys * pos_w).sum() / pos_w.sum())
+
+    def g2(c, amp, x0_, y0_, sg):
+        return amp * np.exp(-((c[0] - x0_) ** 2 + (c[1] - y0_) ** 2) / (2 * sg * sg))
+
+    best = None
+    starts = [(s_x, s_y), (gx, gy)]
+    pa_, pl_ = slit.point(along, 0.0)
+    starts.append((pa_, pl_))
+    for sx0, sy0 in starts:
+        try:
+            p, _ = curve_fit(g2, (xs, ys), vs, p0=(max(vs.max(), 1.0) * 2, sx0, sy0, 1.5),
+                             bounds=([0, x0 - 2, y0 - 2, 0.5], [np.inf, x1 + 2, y1 + 2, radius / 2]),
+                             maxfev=3000)
+            res = float(np.sum((g2((xs, ys), *p) - vs) ** 2))
+            if best is None or res < best[1]:
+                best = (p, res)
+        except (RuntimeError, ValueError):
+            continue
+    if best is None:
+        return None
+    amp_f, fx, fy, sig = (float(t) for t in best[0])
+    e_fit, along_fit = slit.decompose(fx, fy)
+    across = e_fit
+    along = along_fit
+
+    # équilibre gauche / droite : lumière qui déborde de chaque côté de la fente
+    hm = slit.width / 2.0 + 0.6
+    zone = (np.abs(al - along) <= 3 * sig + 2) & (np.abs(d) <= hm + 4 * sig + 1)
+    right = max(float(v[zone & (d > hm)].sum()), 0.0)
+    left = max(float(v[zone & (d < -hm)].sum()), 0.0)
+    tot = right + left
+    if tot > 20 * noise:
+        rho = (right - left) / tot
+        if abs(rho) < 0.97 and abs(e_fit) < hm + 2 * sig:
+            across = _balance_to_offset(rho, sig, hm - 0.5)
+    x, y = slit.point(along, across)
+    return SlitMeasure(x, y, across, along, flux, abs(across) <= max(slit.width / 2.0, 1.0))
+
+
+def _balance_to_offset(rho: float, sigma: float, h: float) -> float:
+    """Écart de l'étoile (px) d'après le déséquilibre droite/gauche, étoile en cloche."""
+    from scipy.special import erfc
+
+    def ratio(e: float) -> float:
+        r = 0.5 * erfc((h - e) / (sigma * math.sqrt(2)))
+        l_ = 0.5 * erfc((h + e) / (sigma * math.sqrt(2)))
+        return (r - l_) / (r + l_ + 1e-300)
+
+    lo, hi = -6 * sigma - h, 6 * sigma + h
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        if ratio(mid) < rho:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+class ErreurGuidage(RuntimeError):
+    pass
+
+
+class _ArretDemande(Exception):
+    """Arrêt demandé par l'utilisateur pendant une pose."""
+
+
+@dataclass
+class EtalonnageGuidage:
+    """Déplacement de l'étoile sur la caméra de fente pour 1 ms d'impulsion."""
+    ra_px_per_ms: Tuple[float, float] = (0.0, 0.0)     # impulsion OUEST
+    dec_px_per_ms: Tuple[float, float] = (0.0, 0.0)    # impulsion NORD
+    done: bool = False
+    date: str = ""
+
+    def matrix(self) -> np.ndarray:
+        return np.array([[self.ra_px_per_ms[0], self.dec_px_per_ms[0]],
+                         [self.ra_px_per_ms[1], self.dec_px_per_ms[1]]])
+
+    def pulses_for(self, dx: float, dy: float) -> Tuple[float, float]:
+        """Impulsions (ouest ms, nord ms) pour déplacer l'étoile de (dx, dy) pixels."""
+        m = self.matrix()
+        if abs(np.linalg.det(m)) < 1e-12:
+            raise ErreurGuidage("étalonnage inutilisable (axes alignés)")
+        we, ns = np.linalg.solve(m, np.array([dx, dy]))
+        return float(we), float(ns)
+
+    def angle_between_axes(self) -> float:
+        a = np.array(self.ra_px_per_ms)
+        b = np.array(self.dec_px_per_ms)
+        c = float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
+        return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "EtalonnageGuidage":
+        return cls(tuple(d.get("ra_px_per_ms", (0, 0))), tuple(d.get("dec_px_per_ms", (0, 0))),
+                   bool(d.get("done", False)), str(d.get("date", "")))
+
+
+@dataclass
+class ReglagesGuidage:
+    exposure_s: float = 1.0
+    aggr_across: float = 0.7        # agressivité en travers de la fente (axe qui compte)
+    aggr_along: float = 0.3         # le long de la fente : on peut être plus doux
+    min_move_across: float = 0.15   # en dessous (px), pas de correction
+    min_move_along: float = 0.8
+    max_pulse_ms: float = 2000.0
+    calib_pulse_ms: float = 1000.0
+    calib_steps: int = 5
+    calib_target_px: float = 25.0   # distance visée pendant l'étalonnage
+    acquire_tol_px: float = 0.5
+    lost_frames_max: int = 5
+    hidden_frames_max: int = 60     # étoile cachée dans la fente : on tient sans corriger
+    search_radius: int = 14
+    target_along: float = 0.0       # point visé le long de la fente (px depuis son centre)
+
+
+@dataclass
+class MesureGuidage:
+    t: float
+    across: float
+    along: float
+    pulse_we: float
+    pulse_ns: float
+    flux: float
+    in_slit: bool
+
+
+class GuideurFente:
+    """Boucle de guidage. camera.expose() et port.pulse() viennent d'indi_client."""
+
+    def __init__(self, camera, port, slit: Slit, calib: EtalonnageGuidage,
+                 settings: ReglagesGuidage) -> None:
+        self.camera = camera
+        self.port = port
+        self.slit = slit
+        self.calib = calib
+        self.s = settings
+        self.stop_event = threading.Event()
+        self.history: Deque[MesureGuidage] = deque(maxlen=3000)
+        self.on_log: Callable[[str], None] = lambda m: None
+        self.on_frame: Callable[[np.ndarray, Optional[Tuple[float, float]]], None] = lambda img, pos: None
+        self.on_sample: Callable[[MesureGuidage], None] = lambda s: None
+        self.on_state: Callable[[str], None] = lambda s: None
+        self.star_pos: Optional[Tuple[float, float]] = None
+        self.last_header: dict = {}
+        self.locked = False         # étoile tenue sur la fente
+        self._stable = 0
+
+    # ------------------------------------------------------------ outils
+    def stop(self) -> None:
+        self.stop_event.set()
+
+    def _expose(self) -> np.ndarray:
+        fr = self.camera.expose(self.s.exposure_s, stop=self.stop_event)
+        if fr is None:
+            raise _ArretDemande()
+        self.last_header = fr.header
+        return fr.data
+
+    def _pulse(self, we: float, ns: float) -> None:
+        lim = self.s.max_pulse_ms
+        we = float(np.clip(we, -lim, lim))
+        ns = float(np.clip(ns, -lim, lim))
+        dur = self.port.pulse(ns, we)
+        if dur > 0:
+            self.port.wait_done(dur, self.stop_event)
+
+    def target_xy(self) -> Tuple[float, float]:
+        return self.slit.point(self.s.target_along, 0.0)
+
+    def pick_star(self, img: np.ndarray, near: Optional[Tuple[float, float]] = None) -> Optional[Star]:
+        mask = self.slit.band_mask(img.shape, extra=1.0)
+        stars = find_stars(img, mask=mask)
+        if not stars:
+            stars = find_stars(img)
+        if not stars:
+            return None
+        if near is not None:
+            return min(stars, key=lambda s: math.hypot(s.x - near[0], s.y - near[1]))
+        return stars[0]
+
+    def _locate(self, img: np.ndarray) -> Optional[Tuple[float, float, float]]:
+        """Position de l'étoile suivie (dans la fente ou en dehors)."""
+        if self.star_pos is None:
+            return None
+        m = measure_on_slit(img, self.slit, self.star_pos, self.s.search_radius)
+        if m is not None:
+            return m.x, m.y, m.flux
+        r = refine_centroid(img, self.star_pos[0], self.star_pos[1], self.s.search_radius * 2)
+        return r
+
+    # ------------------------------------------------------------ étalonnage
+    def calibrate(self, start: Optional[Tuple[float, float]] = None) -> EtalonnageGuidage:
+        """Impulsions ouest puis nord, mesure du déplacement, retour au départ.
+
+        L'étoile choisie (si pas de clic) est la plus brillante loin de la fente,
+        et on part dans le sens qui éloigne de la fente : une étoile qui passe dans
+        la fente fausserait la mesure.
+        """
+        self.on_state("étalonnage")
+        img = self._expose()
+        star = self.pick_star(img, start) if start is not None else self._pick_far_star(img)
+        if star is None:
+            raise ErreurGuidage("aucune étoile trouvée pour l'étalonnage")
+        # même mesure que pendant les pas : sinon le premier pas compte la différence entre les deux
+        c = self._centre(img, star.x, star.y)
+        x0, y0 = (c[0], c[1]) if c is not None else (star.x, star.y)
+        self.on_log(f"Étalonnage sur l'étoile en ({x0:.1f}, {y0:.1f})")
+        self.on_frame(img, (x0, y0))
+        vecs = []
+        for axis, (we, ns) in (("ouest", (1, 0)), ("nord", (0, 1))):
+            v, (x0, y0) = self._calib_axis(axis, we, ns, x0, y0)
+            vecs.append(v)
+        cal = EtalonnageGuidage(vecs[0], vecs[1], True, time.strftime("%Y-%m-%d %H:%M"))
+        ang = cal.angle_between_axes()
+        self.on_log(f"Étalonnage fini : angle entre les axes {ang:.0f}° (idéal 90°)")
+        if abs(ang - 90) > 20:
+            self.on_log("Attention : axes loin de 90°, le guidage risque d'être mauvais. "
+                        "Refaire l'étalonnage sur une autre étoile, loin de la fente.")
+        self.calib = cal
+        self.star_pos = None
+        return cal
+
+    def _pick_far_star(self, img: np.ndarray) -> Optional[Star]:
+        mask = self.slit.band_mask(img.shape, extra=1.0)
+        stars = find_stars(img, mask=mask) or find_stars(img)
+        if not stars:
+            return None
+        h, w = img.shape
+        margin = self.s.calib_target_px + 10
+        far = [st for st in stars
+               if abs(self.slit.decompose(st.x, st.y)[0]) > self.s.calib_target_px + 12
+               and margin < st.x < w - margin and margin < st.y < h - margin
+               and st.peak < 0.9 * float(img.max())]
+        # une voisine dans la fenêtre de mesure fausserait le centre de l'étoile
+        isole = 2 * self.s.search_radius + 8
+        seules = [st for st in far
+                  if all(o is st or math.hypot(o.x - st.x, o.y - st.y) > isole for o in stars)]
+        return (seules or far or stars)[0]
+
+    def _centre(self, img: np.ndarray, x: float, y: float, large: float = 2.0):
+        """Centre de l'étoile : grande fenêtre pour la retrouver, puis petite pour ne pas mêler une voisine."""
+        r = refine_centroid(img, x, y, int(self.s.search_radius * large))
+        if r is None:
+            return None
+        return refine_centroid(img, r[0], r[1], self.s.search_radius) or r
+
+    def _too_close(self, x: float, y: float) -> bool:
+        return abs(self.slit.decompose(x, y)[0]) < self.slit.width / 2 + 8
+
+    def _calib_axis(self, axis: str, we: int, ns: int, x0: float, y0: float):
+        sign = 1
+        for attempt in range(2):
+            pos = (x0, y0)
+            pulse = self.s.calib_pulse_ms
+            steps = 0
+            total_ms = 0.0
+            reversed_ = False
+            while steps < self.s.calib_steps * 3:
+                self._pulse(sign * we * pulse, sign * ns * pulse)
+                total_ms += pulse
+                steps += 1
+                img = self._expose()
+                r = self._centre(img, pos[0], pos[1])
+                if r is None:
+                    raise ErreurGuidage(f"étoile perdue pendant l'étalonnage ({axis})")
+                pos = (r[0], r[1])
+                self.on_frame(img, pos)
+                dist = math.hypot(pos[0] - x0, pos[1] - y0)
+                if steps == 1 and attempt == 0 and dist > 1.0:
+                    # où arriverait l'étoile au bout du trajet prévu ?
+                    ux, uy = (pos[0] - x0) / dist, (pos[1] - y0) / dist
+                    ex = x0 + ux * self.s.calib_target_px
+                    ey = y0 + uy * self.s.calib_target_px
+                    a0 = self.slit.decompose(x0, y0)[0]
+                    a1 = self.slit.decompose(ex, ey)[0]
+                    if self._too_close(ex, ey) or (a0 * a1 < 0):
+                        reversed_ = True
+                        break
+                if dist >= self.s.calib_target_px and steps >= 2:
+                    break
+                if steps == 2 and dist < 2.0:
+                    pulse *= 2.5  # monture lente : on allonge les impulsions
+            # retour au point de départ
+            back = total_ms
+            while back > 0 and not self.stop_event.is_set():
+                step = min(back, self.s.max_pulse_ms)
+                self._pulse(-sign * we * step, -sign * ns * step)
+                back -= step
+            if reversed_:
+                self.on_log(f"  {axis} : la fente est de ce côté, on part dans l'autre sens")
+                img = self._expose()
+                r = self._centre(img, x0, y0, 3.0)
+                if r is not None:
+                    x0, y0 = r[0], r[1]
+                sign = -1
+                continue
+            dist = math.hypot(pos[0] - x0, pos[1] - y0)
+            if dist < 3.0:
+                raise ErreurGuidage(f"l'étoile n'a presque pas bougé vers le {axis} ({dist:.1f} px) : "
+                                 "vérifier le câble de guidage et le suivi de la monture")
+            v = ((pos[0] - x0) / (sign * total_ms), (pos[1] - y0) / (sign * total_ms))
+            self.on_log(f"  {axis} : {dist:.1f} px en {total_ms:.0f} ms "
+                        f"({math.hypot(*v) * 1000:.2f} px/s)")
+            img = self._expose()
+            r = self._centre(img, x0, y0, 3.0)
+            if r is not None:
+                x0, y0 = r[0], r[1]
+            self.on_frame(img, (x0, y0))
+            return v, (x0, y0)
+        raise ErreurGuidage(f"étalonnage {axis} impossible")
+
+    # ------------------------------------------------------------ mise sur la fente
+    def acquire(self, start: Optional[Tuple[float, float]] = None, max_iter: int = 12) -> bool:
+        """Amène l'étoile sur le point visé de la fente."""
+        if not self.calib.done:
+            raise ErreurGuidage("faire l'étalonnage d'abord")
+        self.on_state("mise sur la fente")
+        img = self._expose()
+        star = self.pick_star(img, start)
+        if star is None:
+            raise ErreurGuidage("aucune étoile trouvée")
+        self.star_pos = (star.x, star.y)
+        tx, ty = self.target_xy()
+        for it in range(max_iter):
+            if self.stop_event.is_set():
+                return False
+            loc = self._locate(img)
+            if loc is None:
+                if self.star_pos is not None and abs(self.slit.decompose(*self.star_pos)[0]) <= self.slit.width:
+                    self.on_log("Étoile entièrement dans la fente")
+                    return True
+                raise ErreurGuidage("étoile perdue pendant la mise sur la fente")
+            x, y, _ = loc
+            self.star_pos = (x, y)
+            self.on_frame(img, (x, y))
+            across, along = self.slit.decompose(x, y)
+            err_across = -across
+            err_along = self.s.target_along - along
+            self.on_log(f"Mise sur la fente {it + 1} : écart {err_across:+.2f} px en travers, "
+                        f"{err_along:+.2f} px le long")
+            if abs(err_across) <= self.s.acquire_tol_px and abs(err_along) <= max(2.0, 4 * self.s.acquire_tol_px):
+                self.on_log("Étoile sur la fente")
+                return True
+            dx, dy = tx - x, ty - y
+            if math.hypot(dx, dy) < 4:
+                # près du but : correction partielle, pour ne pas sauter par-dessus à cause de l'agitation
+                dx, dy = 0.7 * dx, 0.7 * dy
+            we, ns = self.calib.pulses_for(dx, dy)
+            # grand déplacement : on le découpe en impulsions successives
+            while (abs(we) > 0.5 or abs(ns) > 0.5) and not self.stop_event.is_set():
+                swe = float(np.clip(we, -self.s.max_pulse_ms, self.s.max_pulse_ms))
+                sns = float(np.clip(ns, -self.s.max_pulse_ms, self.s.max_pulse_ms))
+                self._pulse(swe, sns)
+                we -= swe
+                ns -= sns
+            # l'étoile devrait être près du point visé
+            self.star_pos = (tx, ty) if math.hypot(dx, dy) > self.s.search_radius else (x + dx, y + dy)
+            img = self._expose()
+        return False
+
+    # ------------------------------------------------------------ guidage
+    def guide(self) -> None:
+        """Garde l'étoile sur la fente jusqu'à stop()."""
+        try:
+            self._guide_loop()
+        except _ArretDemande:
+            pass
+        self.locked = False
+        self.on_state("arrêté")
+        self.on_log("Guidage arrêté")
+
+    def calibrate_safe(self, start=None) -> Optional[EtalonnageGuidage]:
+        try:
+            return self.calibrate(start)
+        except _ArretDemande:
+            self.on_log("Étalonnage interrompu")
+            return None
+
+    def acquire_safe(self, start=None) -> bool:
+        try:
+            return self.acquire(start)
+        except _ArretDemande:
+            self.on_log("Mise sur la fente interrompue")
+            return False
+
+    def _guide_loop(self) -> None:
+        if not self.calib.done:
+            raise ErreurGuidage("faire l'étalonnage d'abord")
+        self.on_state("guidage")
+        lost = 0
+        hidden = 0
+        last_across: Optional[float] = None
+        self.on_log("Guidage sur la fente démarré")
+        while not self.stop_event.is_set():
+            img = self._expose()
+            if self.star_pos is None:
+                star = self.pick_star(img, self.target_xy())
+                if star is None:
+                    raise ErreurGuidage("aucune étoile")
+                self.star_pos = (star.x, star.y)
+            m = measure_on_slit(img, self.slit, self.star_pos, self.s.search_radius)
+            if m is None:
+                self.on_frame(img, None)
+                if last_across is not None and abs(last_across) <= self.slit.width:
+                    # étoile entièrement passée dans la fente : rien à corriger
+                    hidden += 1
+                    self._stable += 1
+                    self.locked = self._stable >= 3
+                    if hidden == 1:
+                        self.on_log("Étoile entièrement dans la fente (rien ne déborde) : pas de correction")
+                    if hidden >= self.s.hidden_frames_max:
+                        self.on_state("étoile perdue")
+                        raise ErreurGuidage("étoile invisible depuis trop longtemps (nuage ?) : guidage arrêté")
+                    continue
+                lost += 1
+                self.locked = False
+                self._stable = 0
+                self.on_log(f"Étoile perdue ({lost}/{self.s.lost_frames_max})")
+                if lost >= self.s.lost_frames_max:
+                    self.on_state("étoile perdue")
+                    raise ErreurGuidage("étoile perdue : guidage arrêté (nuage, ou monture qui a bougé ?)")
+                continue
+            hidden = 0
+            last_across = m.across
+            lost = 0
+            self.star_pos = (m.x, m.y)
+            self.on_frame(img, (m.x, m.y))
+            err_across = -m.across
+            err_along = self.s.target_along - m.along
+            c_across = self.s.aggr_across * err_across if abs(err_across) > self.s.min_move_across else 0.0
+            c_along = self.s.aggr_along * err_along if abs(err_along) > self.s.min_move_along else 0.0
+            dx, dy = c_across * self.slit.n + c_along * self.slit.u
+            we = ns = 0.0
+            if c_across or c_along:
+                we, ns = self.calib.pulses_for(float(dx), float(dy))
+                self._pulse(we, ns)
+            ok = abs(m.across) <= max(self.slit.width / 2, 1.0)
+            self._stable = self._stable + 1 if ok else 0
+            self.locked = self._stable >= 3
+            sample = MesureGuidage(time.time(), m.across, m.along - self.s.target_along, we, ns, m.flux, ok)
+            self.history.append(sample)
+            self.on_sample(sample)
+
+    def rms(self, n: int = 30) -> Tuple[float, float]:
+        h = list(self.history)[-n:]
+        if not h:
+            return float("nan"), float("nan")
+        a = np.array([s.across for s in h])
+        b = np.array([s.along for s in h])
+        return float(np.sqrt(np.mean(a ** 2))), float(np.sqrt(np.mean(b ** 2)))
+
+
+class _PoseCamera:
+    """Image reçue d'une caméra INDI (même forme que dans Spectro Ekos)."""
+
+    def __init__(self, data: np.ndarray, header: Dict) -> None:
+        self.data = data
+        self.header = header
+
+
+class _CameraGuidage:
+    """Caméra de guidage vue par GuideurFente : expose() renvoie l'image, ou None si arrêt."""
+
+    def __init__(self, client: "MasterIndiClient", device: str) -> None:
+        self.client = client
+        self.device = device
+
+    def expose(self, seconds: float, stop: Optional[threading.Event] = None) -> Optional[_PoseCamera]:
+        res = self.client.capture(self.device, seconds,
+                                  lambda: not (stop is not None and stop.is_set()), timeout_extra_s=30.0)
+        return None if res is None else _PoseCamera(res[0], res[1])
+
+
+class _PortGuidage:
+    """Impulsions envoyées à toutes les montures choisies (nord > 0, ouest > 0)."""
+
+    def __init__(self, client: "MasterIndiClient", devices: List[str]) -> None:
+        self.client = client
+        self.devices = [d for d in devices if d]
+
+    def pulse(self, ns_ms: float, we_ms: float) -> float:
+        return max([self.client.pulse(d, ns_ms, we_ms) for d in self.devices] or [0.0])
+
+    def wait_done(self, max_ms: float, stop: Optional[threading.Event] = None) -> None:
+        for d in self.devices:
+            self.client.wait_pulse(d, max_ms, lambda: not (stop is not None and stop.is_set()))
+            max_ms = 0.0
+
+
+class GuidageFenteWorker(QThread):
+    """Matériel réel : fente, étalonnage, mise sur la fente, guidage, et poses du spectre.
+
+    Émet les mêmes signaux que GuiderWorker (simulation), pour que l'interface reste la même.
+    pose_sig donne ici (secondes faites, secondes au total) de la série d'images du spectre.
+    """
+    update_ui = pyqtSignal(object, float, float, float, float, float, float, float)
+    log_sig = pyqtSignal(str)
+    fwhm_sig = pyqtSignal(float)
+    slit_sig = pyqtSignal(float, float, bool)
+    slit_found_sig = pyqtSignal(object)          # Slit
+    etalonnage_sig = pyqtSignal(object)          # EtalonnageGuidage à garder
+    pose_sig = pyqtSignal(int, int)
+    pose_done_sig = pyqtSignal(object)
+    finished_sig = pyqtSignal()
+
+    def __init__(
+        self,
+        client: "MasterIndiClient",
+        mount_devices: List[str],
+        guide_device: str,
+        science_device: str,
+        exposure_s: float,
+        pose_duration_s: float,
+        stack_count: int = 1,
+        etalonnage: Optional[EtalonnageGuidage] = None,
+        fente_secours: Optional[Slit] = None,
+        cible_px: Optional[Tuple[float, float]] = None,
+        reglages: Optional[ReglagesGuidage] = None,
+    ) -> None:
+        super().__init__()
+        self._client = client
+        self._mounts = [m for m in mount_devices if m]
+        self._guide = guide_device
+        self._science = science_device
+        self._reglages = reglages or ReglagesGuidage()
+        self._reglages.exposure_s = max(float(exposure_s), 0.05)
+        self._pose_s = max(float(pose_duration_s), 0.001)
+        self._stack = max(1, int(stack_count))
+        self._etalonnage = etalonnage
+        self._fente_secours = fente_secours
+        self._cible_px = cible_px
+        self._stop = threading.Event()
+        self._guideur: Optional[GuideurFente] = None
+        self._fente: Optional[Slit] = None
+        self._derniere_pos: Optional[Tuple[float, float]] = None
+        self._n_images = 0
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._guideur is not None:
+            self._guideur.stop()
+
+    def _continuer(self) -> bool:
+        return not self._stop.is_set()
+
+    # ---------- affichage ---------------------------------------------------
+    def _on_frame(self, img: np.ndarray, pos: Optional[Tuple[float, float]]) -> None:
+        self._n_images += 1
+        fente = self._fente
+        if pos is not None:
+            self._derniere_pos = pos
+        cx, cy = self._derniere_pos if self._derniere_pos else (fente.point(0, 0) if fente else (0.0, 0.0))
+        dx = dy = 0.0
+        dans = False
+        if fente is not None:
+            across, along = fente.decompose(cx, cy)
+            dx = -across
+            dy = self._reglages.target_along - along
+            dans = pos is not None and abs(across) <= max(fente.width / 2.0, 1.0)
+        rms = 0.0
+        if self._guideur is not None and self._guideur.history:
+            r = self._guideur.rms()[0]
+            rms = 0.0 if np.isnan(r) else r
+        petit = img[::2, ::2] if img.size > 400_000 else img
+        p1, p995 = (float(v) for v in np.percentile(petit, [1, 99.5]))
+        self.slit_sig.emit(float(cx), float(cy), bool(dans))
+        self.update_ui.emit(img.copy(), float(cx), float(cy), float(dx), float(dy), float(rms), p1, p995)
+        if self._n_images % 5 == 1:
+            try:
+                masque = fente.band_mask(img.shape, extra=1.0) if fente is not None else None
+                etoiles = find_stars(img, mask=masque)
+                if etoiles:
+                    self.fwhm_sig.emit(float(etoiles[0].fwhm))
+            except Exception:
+                pass
+
+    # ---------- poses du spectre --------------------------------------------
+    def _poses_science(self) -> None:
+        total = self._pose_s * self._stack
+        images: List[np.ndarray] = []
+        try:
+            self._client.prepare_camera(self._science)
+            for i in range(self._stack):
+                prevenu = False
+                t0 = time.time()
+                while self._continuer() and not (self._guideur is not None and self._guideur.locked):
+                    if not prevenu and time.time() - t0 > 5:
+                        self.log_sig.emit(" Pose du spectre en attente : l'étoile n'est pas encore tenue sur la fente")
+                        prevenu = True
+                    time.sleep(0.3)
+                if not self._continuer():
+                    break
+                if i == 0:
+                    self.log_sig.emit(f" Pose du spectre démarrée ({self._stack} × {self._pose_s:g} s, "
+                                      f"caméra {self._science})")
+                base = i * self._pose_s
+                res = self._client.capture(
+                    self._science, self._pose_s, self._continuer, timeout_extra_s=60.0,
+                    progress=lambda t, b=base: self.pose_sig.emit(int(b + t), int(total)))
+                if res is None:
+                    break
+                images.append(res[0])
+                self.pose_sig.emit(int(base + self._pose_s), int(total))
+                self.log_sig.emit(f" Image du spectre {i + 1}/{self._stack} reçue")
+        except Exception as exc:
+            self.log_sig.emit(f" Pose du spectre arrêtée : {exc}")
+        if images:
+            spec = images[0] if len(images) == 1 else np.median(np.stack(images), axis=0).astype(np.float32)
+            self.log_sig.emit(" Pose terminée — spectre acquis" +
+                              (f" ({len(images)} images empilées, médiane)" if len(images) > 1 else ""))
+            self.pose_done_sig.emit(spec)
+
+    # ---------- déroulé -------------------------------------------------------
+    def run(self) -> None:
+        science: Optional[threading.Thread] = None
+        try:
+            if not self._guide:
+                raise ErreurGuidage("aucune caméra de guidage active (ligne GUIDE du matériel)")
+            if not self._mounts:
+                raise ErreurGuidage("aucune monture choisie")
+            self.log_sig.emit(f" GUIDAGE SUR LA FENTE — caméra {self._guide}, monture {', '.join(self._mounts)}")
+            self._client.prepare_camera(self._guide)
+            cam = _CameraGuidage(self._client, self._guide)
+            pose = cam.expose(self._reglages.exposure_s, self._stop)
+            if pose is None:
+                return
+            fente = detect_slit(pose.data)
+            if fente is None and self._fente_secours is not None:
+                fente = self._fente_secours
+                self.log_sig.emit(" Fente prise sur la détection faite à la main")
+            if fente is None:
+                raise ErreurGuidage("fente introuvable sur l'image de guidage (mors éclairés ? mise au point ?)")
+            self._fente = fente
+            self.slit_found_sig.emit(fente)
+            self.log_sig.emit(f" Fente trouvée : ({fente.x:.1f}, {fente.y:.1f}) px, angle {fente.angle_deg:+.1f}°, "
+                              f"largeur {fente.width:.1f} px")
+            self._on_frame(pose.data, None)
+
+            g = GuideurFente(cam, _PortGuidage(self._client, self._mounts), fente,
+                             self._etalonnage or EtalonnageGuidage(), self._reglages)
+            g.stop_event = self._stop
+            g.on_log = lambda m: self.log_sig.emit(" " + m)
+            g.on_frame = self._on_frame
+            self._guideur = g
+
+            if not g.calib.done:
+                self.log_sig.emit(" Étalonnage du guidage (une fois, sur une étoile loin de la fente)…")
+                cal = g.calibrate_safe()
+                if cal is None:
+                    return
+                self.etalonnage_sig.emit(cal)
+            else:
+                self.log_sig.emit(f" Étalonnage du guidage repris (fait le {g.calib.date})")
+            if not self._continuer():
+                return
+            if self._cible_px is not None:
+                self.log_sig.emit(f" Cible repérée par l'astrométrie en ({self._cible_px[0]:.0f}, "
+                                  f"{self._cible_px[1]:.0f}) px")
+            if not g.acquire_safe(self._cible_px):
+                if self._continuer():
+                    raise ErreurGuidage("l'étoile n'a pas pu être amenée sur la fente")
+                return
+            if self._science:
+                science = threading.Thread(target=self._poses_science, daemon=True)
+                science.start()
+            else:
+                self.log_sig.emit(" Pas de caméra SCIENCE active : guidage seul")
+            g.guide()
+        except _ArretDemande:
+            pass
+        except (ErreurGuidage, RuntimeError, TimeoutError, ValueError) as exc:
+            self.log_sig.emit(f" Guidage arrêté : {exc}")
+        except Exception as exc:
+            logger.exception("Guidage sur la fente")
+            self.log_sig.emit(f" Guidage arrêté (erreur imprévue) : {exc}")
+        finally:
+            self._stop.set()
+            if science is not None:
+                science.join(timeout=5)
+            self.finished_sig.emit()
+
+
+class CaptureWorker(QThread):
+    """Une pose d'une caméra INDI, hors du fil de l'interface (astrophoto, photométrie)."""
+    done_sig = pyqtSignal(object, str)   # image (H, W) ou None, message d'erreur
+
+    def __init__(self, client: "MasterIndiClient", device: str, seconds: float) -> None:
+        super().__init__()
+        self._client = client
+        self._device = device
+        self._seconds = seconds
+        self._running = True
+
+    def stop(self) -> None:
+        self._running = False
+
+    def run(self) -> None:
+        try:
+            res = self._client.capture(self._device, self._seconds, lambda: self._running)
+            self.done_sig.emit(None if res is None else res[0], "" if res is not None else "pose interrompue")
+        except Exception as exc:
+            self.done_sig.emit(None, str(exc))
 
 
 # ─────────────────────────────────────────────
@@ -2028,6 +3406,8 @@ class AutofocusWorker(QThread):
 def _ecart_degres(ra1_h: float, dec1: float, ra2_h: float, dec2: float) -> float:
     """Écart angulaire en degrés entre deux positions (AD en heures, Déc en degrés)."""
     import math
+    if not all(math.isfinite(v) for v in (ra1_h, dec1, ra2_h, dec2)):
+        return float("inf")   # position inconnue : jamais « arrivée »
     a1, d1, a2, d2 = (math.radians(ra1_h * 15), math.radians(dec1), math.radians(ra2_h * 15), math.radians(dec2))
     c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(a1 - a2)
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
@@ -2057,6 +3437,7 @@ class SequenceWorker(QThread):
         self._client = client
         self._solver = TwirlEngine()
         self._running = True
+        self.cible_px: Optional[Tuple[float, float]] = None
 
     def stop(self) -> None:
         self._running = False
@@ -2065,51 +3446,150 @@ class SequenceWorker(QThread):
         return self._running
 
     def _goto_materiel(self, ra_h: float, dec_deg: float) -> None:
-        """Matériel réel : GoTo, puis attente de l'arrivée. Jamais de SYNC.
+        """Matériel réel : GoTo (coordonnées à la date), arrivée vérifiée, image d'astrométrie,
+        astrométrie si elle est installée, puis passage au guidage sur la fente.
 
-        Les images des caméras ne sont pas encore lues : le centrage et le guidage sur la fente
-        seraient calculés sur des images simulées. La séquence s'arrête donc après le GoTo.
+        SYNC seulement d'après une vraie astrométrie réussie, jamais sur une image simulée.
         """
         mounts = list(self._p.mount_devices)
         if not mounts:
             self.log_sig.emit(" Aucune monture choisie : GoTo impossible")
             self.finished_sig.emit(False)
             return
+        parquees = [m for m in mounts if self._client.is_parked(m)]
+        if parquees:
+            self.log_sig.emit(f" {', '.join(parquees)} : monture parquée. La déparquer d'abord "
+                              "(bouton Déparquer), puis relancer.")
+            self.finished_sig.emit(False)
+            return
+        try:
+            ra_now, dec_now = j2000_vers_date(ra_h, dec_deg)
+        except Exception as exc:
+            logger.warning("Précession impossible (%s) : coordonnées J2000 envoyées telles quelles", exc)
+            ra_now, dec_now = ra_h, dec_deg
+        if not self._goto_et_attente(mounts, ra_now, dec_now):
+            return
+
+        cam = self._p.camera_astrometrie
+        if not cam:
+            self.log_sig.emit(" Pas de caméra d'astrométrie (ni VISEUR ni GUIDE active) : séquence arrêtée après le GoTo")
+            self.progress_sig.emit(100)
+            self.finished_sig.emit(True)
+            return
+        nom_role = "du viseur" if self._p.role_astrometrie == "VISEUR" else "de guidage"
+        img = None
+        for essai in range(2):
+            self.log_sig.emit(f" Image de la caméra {nom_role} ({cam}, {self._p.exposition_astrometrie_s:g} s)…")
+            self.progress_sig.emit(50 + 20 * essai)
+            try:
+                res = self._client.capture(cam, self._p.exposition_astrometrie_s, self._should_continue)
+            except Exception as exc:
+                self.log_sig.emit(f" Caméra {nom_role} : {exc}")
+                self.finished_sig.emit(False)
+                return
+            if res is None:
+                self.log_sig.emit(" Séquence interrompue par l'utilisateur")
+                self.finished_sig.emit(False)
+                return
+            img = res[0]
+            self.finder_sig.emit(img.copy())
+            if not (HAS_ASTROMETRY or HAS_TWIRL):
+                self.log_sig.emit(" Astrométrie non installée : le guidage prendra l'étoile la plus brillante près de la fente")
+                break
+            self.log_sig.emit(" Astrométrie sur l'image…")
+            # Recherche autour de la position visée seulement : on sait où la monture pointe,
+            # et une recherche sur tout le ciel prendrait des minutes sur la Pi.
+            sol = self._solver.solve(img, ra_h * 15.0, dec_deg,
+                                     abort_check=lambda: not self._should_continue(),
+                                     delai_guide_s=60.0, aveugle=False)
+            if not self._should_continue():
+                self.log_sig.emit(" Séquence interrompue par l'utilisateur")
+                self.finished_sig.emit(False)
+                return
+            if not sol:
+                self.log_sig.emit(" Astrométrie impossible sur cette image : le guidage prendra l'étoile "
+                                  "la plus brillante près de la fente")
+                break
+            centre_ra_h, centre_dec = sol["RA"] / 15.0, sol["Dec"]
+            ecart = _ecart_degres(centre_ra_h, centre_dec, ra_h, dec_deg)
+            px = None
+            try:
+                x, y = sol["wcs"].world_to_pixel(SkyCoord(ra=ra_h * 15 * u.deg, dec=dec_deg * u.deg))
+                h, w = img.shape
+                if 10 <= float(x) <= w - 10 and 10 <= float(y) <= h - 10:
+                    px = (float(x), float(y))
+            except Exception as exc:
+                logger.debug("Position de la cible sur l'image : %s", exc)
+            self.log_sig.emit(f" Astrométrie réussie : centre de l'image à {ecart * 60:.1f}′ de la cible"
+                              + (f", cible en ({px[0]:.0f}, {px[1]:.0f}) px" if px else ", cible hors de l'image"))
+            if px is not None and self._p.role_astrometrie == "GUIDE":
+                self.cible_px = px   # le guidage amènera cette étoile sur la fente
+                break
+            if ecart * 60 <= self._p.tolerance_arcmin or essai == 1:
+                break
+            if ecart > 10:
+                self.log_sig.emit(f" Écart de {ecart:.1f}° : trop grand pour être vrai, pas de SYNC "
+                                  "(vérifier la date, l'heure et le lieu de la monture)")
+                break
+            # Recentrage : la monture apprend où elle pointe vraiment, puis refait le GoTo
+            try:
+                c_ra, c_dec = j2000_vers_date(centre_ra_h, centre_dec)
+            except Exception:
+                c_ra, c_dec = centre_ra_h, centre_dec
+            self.log_sig.emit(" SYNC sur la position mesurée, puis nouveau GoTo")
+            for m in mounts:
+                self._client.sync_radec(c_ra, c_dec, m)
+            time.sleep(1.0)
+            if not self._goto_et_attente(mounts, ra_now, dec_now):
+                return
+
+        if not self._p.camera_guidage:
+            self.log_sig.emit(" Pas de caméra de guidage active : séquence arrêtée après le pointage")
+            self.progress_sig.emit(100)
+            self.finished_sig.emit(True)
+            return
+        self.log_sig.emit(" Pointage terminé — passage au guidage sur la fente")
+        self.progress_sig.emit(100)
+        self.ready_guide_sig.emit(img.copy() if img is not None else np.zeros((10, 10), np.float32))
+        self.finished_sig.emit(True)
+
+    def _goto_et_attente(self, mounts: List[str], ra_now: float, dec_now: float) -> bool:
+        """GoTo de toutes les montures, attente, contrôle de la position. False si échec (déjà signalé)."""
         for m in mounts:
-            self._client.slew_radec(ra_h, dec_deg, m)
-        self.log_sig.emit(" GoTo en cours, attente de l'arrivée de la monture…")
+            self._client.slew_radec(ra_now, dec_now, m)
+        self.log_sig.emit(f" GoTo en cours (à la date : AD={ra_now:.4f}h  DEC={dec_now:+.3f}°), "
+                          "attente de l'arrivée de la monture…")
         self.progress_sig.emit(30)
         fin = self._client.wait_slew(mounts, self._should_continue)
         if fin == "arret":
             self.log_sig.emit(" Séquence interrompue par l'utilisateur")
             self.finished_sig.emit(False)
-            return
-        if fin == "alerte":
-            self.log_sig.emit(" GoTo refusé par la monture (parquée, limites, cible sous l'horizon ?)")
+            return False
+        if fin in ("alerte", "delai"):
+            msg = " ".join(filter(None, (self._client.driver_message(m) for m in mounts)))
+            self.log_sig.emit(" GoTo refusé par la monture (parquée, limites, cible sous l'horizon ?)"
+                              if fin == "alerte" else " La monture n'est pas arrivée en 10 minutes : séquence arrêtée")
+            if msg:
+                self.log_sig.emit(f"  message du pilote : {msg}")
             self.finished_sig.emit(False)
-            return
-        if fin == "delai":
-            self.log_sig.emit(" La monture n'est pas arrivée en 10 minutes : séquence arrêtée")
-            self.finished_sig.emit(False)
-            return
+            return False
         # Un pilote peut refuser le GoTo sans alerte (monture parquée…) : on vérifie la position.
         rate = False
         for m in mounts:
             etat, ra, dec = self._client.mount_coords.get(m, ("?", float("nan"), float("nan")))
-            ecart = _ecart_degres(ra, dec, ra_h, dec_deg)
+            ecart = _ecart_degres(ra, dec, ra_now, dec_now)
             if not ecart <= 0.5:
+                msg = self._client.driver_message(m)
                 self.log_sig.emit(f" {m} n'est pas sur la cible : AD={ra:.4f}h  DEC={dec:+.3f}° "
-                                  f"(écart {ecart:.1f}°). GoTo refusé ? Monture parquée ?")
+                                  f"(écart {ecart:.1f}°). GoTo refusé ? Monture parquée ?"
+                                  + (f" Pilote : {msg}" if msg else ""))
                 rate = True
             else:
                 self.log_sig.emit(f" {m} arrivée : AD={ra:.4f}h  DEC={dec:+.3f}°")
         if rate:
             self.finished_sig.emit(False)
-            return
-        self.log_sig.emit(" Matériel réel : centrage et guidage sur la fente pas encore possibles "
-                          "(les images des caméras ne sont pas encore lues). Séquence arrêtée après le GoTo.")
-        self.progress_sig.emit(100)
-        self.finished_sig.emit(True)
+            return False
+        return True
 
     def _sleep(self, ms: int) -> None:
         remaining = ms

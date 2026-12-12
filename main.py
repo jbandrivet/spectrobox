@@ -70,7 +70,16 @@ def _remettre_precedente_et_relancer(raison: str) -> None:
     if not (PRECEDENTE / "main.py").exists():
         DRAPEAU.unlink(missing_ok=True)
         return
-    for f in FICHIERS_APPLI:
+    fichiers = list(FICHIERS_APPLI)
+    try:  # modules en plus listés dans FICHIERS (même règle que mise_a_jour.liste_fichiers)
+        for ligne in (PRECEDENTE / "FICHIERS").read_text(encoding="utf-8").splitlines():
+            n = ligne.strip()
+            if n and not n.startswith("#") and "/" not in n and "\\" not in n and not n.startswith("."):
+                fichiers.append(n)
+        fichiers.append("FICHIERS")
+    except OSError:
+        pass
+    for f in fichiers:
         if (PRECEDENTE / f).exists():
             shutil.copyfile(PRECEDENTE / f, DOSSIER / (f + ".nouveau"))
             os.replace(DOSSIER / (f + ".nouveau"), DOSSIER / f)
@@ -109,6 +118,7 @@ from PyQt6.QtWidgets import QApplication
 # 3. CONSTANTES & CONFIGURATION
 # ─────────────────────────────────────────────
 from spectrobox_core import setup_logging, logger, APP_NAME, APP_VERSION, get_theme_qss, apply_win95_base
+from spectrobox_core import installer_traduction
 from spectrobox_ui import SpectroBox
 
 def main() -> int:
@@ -122,6 +132,7 @@ def main() -> int:
     app.setApplicationVersion(APP_VERSION)
     # Thème global : Windows 95, en gris (Blanc) ou en rouge (vision nocturne)
     apply_win95_base(app)
+    _traductions = installer_traduction(app)  # noqa: F841 (gardées en vie)
     saved_theme = str(QSettings(APP_NAME, f"V{APP_VERSION}").value("ui/theme", "blanc"))
     if saved_theme in ("rouge", "red", "night"):
         saved_theme = "rouge"

@@ -34,6 +34,10 @@ API_VERSION = "https://api.github.com/repos/" + DEPOT + "/releases/tags/{tag}"
 # Fichiers de l'appli remplacés par une mise à jour (les réglages et journaux ne sont pas touchés)
 FICHIERS_APPLI = ("main.py", "spectrobox_core.py", "spectrobox_ui.py", "mise_a_jour.py",
                   "zwo_native.py", "catalogue.json", "VERSION")
+# Fichiers en plus, listés un par ligne dans FICHIERS : une version peut ainsi ajouter un module.
+# (Les versions jusqu'à 1.2.2 ne connaissent que FICHIERS_APPLI : elles n'installent que ceux-là.)
+MANIFESTE = "FICHIERS"
+_NOM_SUR = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 DOSSIER_PRECEDENTE = ".version_precedente"
 DRAPEAU = ".maj_a_verifier"
 AGENT = "SpectroBox-mise-a-jour"
@@ -41,6 +45,22 @@ AGENT = "SpectroBox-mise-a-jour"
 
 class ErreurMaj(Exception):
     """Message lisible par l'utilisateur : rien n'a été changé."""
+
+
+def liste_fichiers(dossier: Path) -> Tuple[str, ...]:
+    """Fichiers de l'appli dans ce dossier : ceux de base, puis FICHIERS et ce qu'il liste."""
+    dossier = Path(dossier)
+    try:
+        lignes = (dossier / MANIFESTE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return FICHIERS_APPLI
+    extra = []
+    for ligne in lignes:
+        n = ligne.strip()
+        if n and not n.startswith("#") and _NOM_SUR.match(n) and n not in FICHIERS_APPLI \
+                and n != MANIFESTE and n not in extra:
+            extra.append(n)
+    return FICHIERS_APPLI + (MANIFESTE,) + tuple(extra)
 
 
 def dossier_appli() -> Path:
@@ -119,10 +139,16 @@ def _extraire(contenu: bytes, cible: Path) -> None:
         if racine + f not in noms:
             raise ErreurMaj(f"Il manque {f} dans la nouvelle version.")
         (cible / f).write_bytes(archive.read(racine + f))
+    if racine + MANIFESTE in noms:
+        (cible / MANIFESTE).write_bytes(archive.read(racine + MANIFESTE))
+        for f in liste_fichiers(cible)[len(FICHIERS_APPLI) + 1:]:
+            if racine + f not in noms:
+                raise ErreurMaj(f"Il manque {f} dans la nouvelle version.")
+            (cible / f).write_bytes(archive.read(racine + f))
 
 
 def _controler(cible: Path, version_attendue: str) -> None:
-    for f in FICHIERS_APPLI:
+    for f in liste_fichiers(cible):
         if f.endswith(".py"):
             try:
                 py_compile.compile(str(cible / f), cfile=str(cible / (f + "c")), doraise=True)
@@ -178,11 +204,11 @@ def installer(tag: str, dossier: Optional[Path] = None, progres: Optional[Callab
         if prec.exists():
             shutil.rmtree(prec)
         prec.mkdir()
-        for f in FICHIERS_APPLI:
+        for f in liste_fichiers(dossier):
             if (dossier / f).exists():
                 shutil.copy2(dossier / f, prec / f)
         # Remplacement fichier par fichier
-        for f in FICHIERS_APPLI:
+        for f in liste_fichiers(neuf):
             tmp_f = dossier / (f + ".nouveau")
             shutil.copyfile(neuf / f, tmp_f)
             os.replace(tmp_f, dossier / f)
@@ -197,7 +223,7 @@ def restaurer_precedente(dossier: Optional[Path] = None) -> bool:
     prec = dossier / DOSSIER_PRECEDENTE
     if not (prec / "main.py").exists():
         return False
-    for f in FICHIERS_APPLI:
+    for f in liste_fichiers(prec):
         if (prec / f).exists():
             shutil.copyfile(prec / f, dossier / (f + ".nouveau"))
             os.replace(dossier / (f + ".nouveau"), dossier / f)

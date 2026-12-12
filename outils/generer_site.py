@@ -106,12 +106,12 @@ def figure(image, legende):
 
 
 ATTENTION = """<div class="alerte warning">
-<p class="titre-alerte">Pas encore prêt pour le ciel</p>
-<p>En mode <strong>Matériel réel</strong>, l'appli ne lit pas encore les images des caméras : le spectre, le guidage
-et les photos restent simulés, même avec le vrai matériel branché.</p>
-<p>Avec une vraie monture, <strong>LANCER</strong> fait donc seulement le GoTo : il attend que la monture soit
-arrivée, puis s'arrête. Jamais de synchronisation, aucune impulsion de guidage. Le mode Simulation, lui, fonctionne
-entièrement.</p>
+<p class="titre-alerte">Pas encore essayé sous le ciel</p>
+<p>Depuis la version 1.3.0, en mode <strong>Matériel réel</strong>, l'appli lit les images des caméras : GoTo puis
+reconnaissance du champ, recherche de la fente, étalonnage du guidage, étoile mise sur la fente et gardée dessus,
+poses du spectre, photos et photométrie.</p>
+<p>Tout cela a été essayé avec un simulateur (une monture et deux caméras), pas encore avec une vraie caméra sur le
+ciel. Le mode Simulation, lui, fonctionne entièrement.</p>
 </div>"""
 
 ACCUEIL = f"""<div class="panneau">

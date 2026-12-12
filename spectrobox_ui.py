@@ -48,6 +48,7 @@ from __future__ import annotations
 # 1. STANDARD LIBRARY
 # ─────────────────────────────────────────────
 import atexit
+import json
 import logging
 import os
 import subprocess
@@ -541,6 +542,10 @@ class SpectroBox(QMainWindow):
         # --- État -----------------------------------------------------
         self.pid_config = PIDConfig()
         self.guide_calib = GuideCalibration()
+        # Matériel réel : étalonnage du guidage gardé d'une séance à l'autre, fente posée à la main
+        self._etalonnage: Optional[EtalonnageGuidage] = None
+        self._fente_manuelle: Optional[Slit] = None
+        self._capture_worker: Optional[CaptureWorker] = None
         self.wl_axis: Optional[np.ndarray] = None
         self.dark_frame: Optional[np.ndarray] = None   # pour soustraction
         self.latest_spectrum_2d: Optional[np.ndarray] = None
@@ -1044,6 +1049,17 @@ class SpectroBox(QMainWindow):
         mount_row.addWidget(self.cb_sync_mounts)
         lay.addLayout(mount_row)
 
+        park_row = QHBoxLayout()
+        self.btn_unpark = QPushButton("Déparquer")
+        self.btn_unpark.setToolTip("Déparquer la monture (matériel réel) : nécessaire avant un GoTo")
+        self.btn_unpark.clicked.connect(lambda: self._parquer(False))
+        self.btn_park = QPushButton("Parquer")
+        self.btn_park.setToolTip("Envoyer la monture à sa position de parking (matériel réel)")
+        self.btn_park.clicked.connect(lambda: self._parquer(True))
+        park_row.addWidget(self.btn_unpark)
+        park_row.addWidget(self.btn_park)
+        lay.addLayout(park_row)
+
         self.cb_target = QComboBox()
         self.cb_target.addItems(TARGETS.keys())
         # Catalogue complet (Messier + étoiles) : saisie avec autocomplétion.
@@ -1138,7 +1154,7 @@ class SpectroBox(QMainWindow):
         return box
 
     def _group_pid(self) -> QGroupBox:
-        box = QGroupBox("4. PID GUIDAGE")
+        box = QGroupBox("4. GUIDAGE")
         grid = QGridLayout(box)
 
         self.sp_kp = QDoubleSpinBox()
@@ -1158,6 +1174,25 @@ class SpectroBox(QMainWindow):
 
         for sp in (self.sp_kp, self.sp_ki, self.sp_kd):
             sp.valueChanged.connect(self._sync_pid)
+            sp.setToolTip("Réglage du guidage simulé (en matériel réel, le guidage sur la fente "
+                          "se règle seul par l'étalonnage)")
+
+        grid.addWidget(QLabel("Pose guidage :"), 2, 0)
+        self.spin_guide_exp = QDoubleSpinBox()
+        self.spin_guide_exp.setRange(0.1, 15.0)
+        self.spin_guide_exp.setSingleStep(0.5)
+        self.spin_guide_exp.setDecimals(1)
+        self.spin_guide_exp.setValue(1.0)
+        self.spin_guide_exp.setSuffix(" s")
+        self.spin_guide_exp.setToolTip("Durée des poses de la caméra de guidage (matériel réel)")
+        grid.addWidget(self.spin_guide_exp, 2, 1, 1, 2)
+        self.lbl_etalonnage = QLabel("Étalonnage : pas encore fait")
+        grid.addWidget(self.lbl_etalonnage, 3, 0, 1, 2)
+        self.btn_etalonnage = QPushButton("Refaire")
+        self.btn_etalonnage.setToolTip("Oublier l'étalonnage du guidage : il sera refait au prochain guidage "
+                                       "(après avoir tourné une caméra ou changé de monture)")
+        self.btn_etalonnage.clicked.connect(self._oublier_etalonnage)
+        grid.addWidget(self.btn_etalonnage, 3, 2)
         return box
 
     def _group_logs(self) -> QGroupBox:
@@ -2223,6 +2258,8 @@ class SpectroBox(QMainWindow):
         self._sync_pid()
         _restore(self.spin_pose, "seq/pose_s", int)
         _restore(self.spin_stack, "seq/stack", int)
+        _restore(self.spin_guide_exp, "guide/pose_s", float)
+        self._charger_etalonnage()
         target = self.settings.value("seq/target")
         if target and target in TARGETS:
             self.cb_target.setCurrentText(str(target))
@@ -2245,6 +2282,7 @@ class SpectroBox(QMainWindow):
         self.settings.setValue("pid/kd", self.sp_kd.value())
         self.settings.setValue("seq/pose_s", self.spin_pose.value())
         self.settings.setValue("seq/stack", self.spin_stack.value())
+        self.settings.setValue("guide/pose_s", self.spin_guide_exp.value())
         self.settings.setValue("seq/target", self.cb_target.currentText())
         self.settings.setValue("dome/lat", self.spin_dome_lat.value())
         self.settings.setValue("dome/lon", self.spin_dome_lon.value())
@@ -2308,6 +2346,8 @@ class SpectroBox(QMainWindow):
             if ok:
                 self._log(f" Serveur INDI : {self.server.diagnostic}")
                 self.btn_con.setEnabled(True)
+                # Le choix du matériel est gardé même si la connexion échoue ensuite
+                self._save_settings()
             else:
                 self.btn_srv.setChecked(False)
                 self._show_error_dialog(
@@ -2795,8 +2835,21 @@ class SpectroBox(QMainWindow):
         x0, y0 = int(pos.x()), int(pos.y())
         rw, rh = max(1, int(size.x())), max(1, int(size.y()))
 
+        materiel = self.mode() is AppMode.HARDWARE and self.client.connected
+        camera = self._device_actif("SCIENCE")
+        pose_s = float(min(self.spin_pose.value(), 5))
+        client = self.client
+
         def provider() -> Optional[np.ndarray]:
-            img = HighFiSimulators.generate_2d_spectrum()
+            if materiel:
+                if not camera:
+                    raise RuntimeError("pas de caméra SCIENCE active")
+                res = client.capture(camera, pose_s)
+                if res is None:
+                    return None
+                img = res[0]
+            else:
+                img = HighFiSimulators.generate_2d_spectrum()
             ih, iw = img.shape
             # ROI en coordonnées image : x = colonnes, y = lignes
             c0, c1 = max(0, x0), min(iw, x0 + rw)
@@ -2877,7 +2930,9 @@ class SpectroBox(QMainWindow):
             mode=self.mode(),
             pose_duration_s=self.spin_pose.value(),
             role_astrometrie=self._role_astrometrie(),
-            camera_astrometrie=self._resolve_device_name(self._role_astrometrie()),
+            camera_astrometrie=self._device_actif(self._role_astrometrie()),
+            exposition_astrometrie_s=max(2.0, 2 * self.spin_guide_exp.value()),
+            camera_guidage=self._device_actif("GUIDE"),
         )
         self.sequence = SequenceWorker(params, self.client)
         self.sequence.log_sig.connect(self._log)
@@ -2937,6 +2992,9 @@ class SpectroBox(QMainWindow):
         if self.guider is not None and self.guider.isRunning():
             self.guider.stop()
             self.guider.wait(2000)
+        if self.mode() is AppMode.HARDWARE:
+            self._start_guiding_materiel()
+            return
         pi_hw.set_guiding(True)
         pi_hw.beep(0.2, 1)  # Un bip court pour signaler le début du guidage
         self.tabs.setCurrentIndex(1)
@@ -2969,6 +3027,107 @@ class SpectroBox(QMainWindow):
         self.guider.pose_done_sig.connect(self._on_pose_done)
         self.guider.finished_sig.connect(self._on_guider_finished)
         self.guider.start()
+
+    def _start_guiding_materiel(self) -> None:
+        """Guidage sur la fente avec les vraies images (même méthode que Spectro Ekos)."""
+        pi_hw.set_guiding(True)
+        pi_hw.beep(0.2, 1)
+        self.tabs.setCurrentIndex(1)
+        self.lbl_slit_status.setText(" Recherche de la fente…")
+        self._set_slit_banner(False)
+        cible = getattr(self.sequence, "cible_px", None) if self.sequence is not None else None
+        guide = self._device_actif("GUIDE")
+        etal = self._etalonnage
+        if etal is not None and getattr(self, "_etalonnage_pour", "") != self._cle_etalonnage():
+            self._log(" Étalonnage du guidage fait avec une autre caméra ou monture : il sera refait")
+            etal = None
+        self.guider = GuidageFenteWorker(
+            client=self.client,
+            mount_devices=self._selected_mounts(),
+            guide_device=guide,
+            science_device=self._device_actif("SCIENCE"),
+            exposure_s=self.spin_guide_exp.value(),
+            pose_duration_s=self.spin_pose.value(),
+            stack_count=self.spin_stack.value(),
+            etalonnage=etal,
+            fente_secours=self._fente_manuelle,
+            cible_px=cible,
+        )
+        self.guider.update_ui.connect(self._update_guide_ui)
+        self.guider.log_sig.connect(self._log)
+        self.guider.fwhm_sig.connect(lambda v: self.lbl_fwhm.setText(f"FWHM: {v:.1f}px"))
+        self.guider.slit_sig.connect(self._update_slit_indicator)
+        self.guider.slit_found_sig.connect(self._on_fente_trouvee)
+        self.guider.etalonnage_sig.connect(self._on_etalonnage)
+        self.guider.pose_sig.connect(self._on_pose_progress)
+        self.guider.pose_done_sig.connect(self._on_pose_done)
+        self.guider.finished_sig.connect(self._on_guider_finished)
+        self.guider.start()
+
+    def _on_fente_trouvee(self, fente) -> None:
+        """Dessine la vraie fente (position, angle, largeur) sur l'image de guidage."""
+        self._slit_cx, self._slit_cy = fente.point(0.0, 0.0)
+        longueur = fente.length if fente.length > 20 else 80.0
+        largeur = max(fente.width, 2.0)
+        self.slit_rect.setRect(-largeur / 2, -longueur / 2, largeur, longueur)
+        self.slit_rect.setRotation(-fente.angle_deg)
+        self.slit_rect.setPos(self._slit_cx, self._slit_cy)
+
+    def _cle_etalonnage(self) -> str:
+        """L'étalonnage ne vaut que pour cette caméra de guidage et ces montures."""
+        return f"{self._device_actif('GUIDE')}|{','.join(self._selected_mounts())}"
+
+    def _on_etalonnage(self, cal) -> None:
+        self._etalonnage = cal
+        self._etalonnage_pour = self._cle_etalonnage()
+        self.settings.setValue("guide/etalonnage", json.dumps(cal.to_dict()))
+        self.settings.setValue("guide/etalonnage_pour", self._etalonnage_pour)
+        self._afficher_etalonnage()
+
+    def _charger_etalonnage(self) -> None:
+        brut = self.settings.value("guide/etalonnage")
+        self._etalonnage = None
+        self._etalonnage_pour = str(self.settings.value("guide/etalonnage_pour", "") or "")
+        if brut:
+            try:
+                cal = EtalonnageGuidage.from_dict(json.loads(str(brut)))
+                if cal.done:
+                    self._etalonnage = cal
+            except (ValueError, TypeError):
+                pass
+        self._afficher_etalonnage()
+
+    def _afficher_etalonnage(self) -> None:
+        cal = self._etalonnage
+        if cal is None:
+            self.lbl_etalonnage.setText("Étalonnage : pas encore fait")
+        else:
+            self.lbl_etalonnage.setText(f"Étalonnage : {cal.date} ({cal.angle_between_axes():.0f}°)")
+
+    def _oublier_etalonnage(self) -> None:
+        self._etalonnage = None
+        self.settings.remove("guide/etalonnage")
+        self.settings.remove("guide/etalonnage_pour")
+        self._afficher_etalonnage()
+        self._log(" Étalonnage du guidage oublié : il sera refait au prochain guidage")
+
+    def _device_actif(self, role: str) -> str:
+        """Nom de l'appareil d'un rôle, ou "" si sa ligne est décochée."""
+        d = getattr(self, "devices", {}).get(role)
+        if d is None or not d["active"].isChecked():
+            return ""
+        return self._resolve_device_name(role)
+
+    def _parquer(self, parquer: bool) -> None:
+        if self.mode() is not AppMode.HARDWARE or not self.client.connected:
+            self._log(" Parquer / déparquer : seulement en matériel réel, une fois connecté")
+            return
+        for m in self._selected_mounts():
+            if not self.client.has_property(m, "TELESCOPE_PARK"):
+                self._log(f" {m} : son pilote ne gère pas le parking", logging.WARNING)
+                continue
+            self.client.park(m, parquer)
+            self._log(f" {m} : {'parking demandé' if parquer else 'déparquée'}")
 
     def _update_guide_ui(
         self, img_hw: np.ndarray, cx: float, cy: float,
@@ -3033,7 +3192,8 @@ class SpectroBox(QMainWindow):
     def _on_pose_progress(self, frames_done: int, frames_total: int) -> None:
         pct = int(frames_done / max(frames_total, 1) * 100)
         self.prog_pose.setValue(pct)
-        self.prog_pose.setFormat(f"Pose : {pct}% ({frames_done}/{frames_total} frames)")
+        unite = "s" if self.mode() is AppMode.HARDWARE else "images guide"
+        self.prog_pose.setFormat(f"Pose : {pct}% ({frames_done}/{frames_total} {unite})")
         if not self.prog_pose.isVisible():
             self.prog_pose.setVisible(True)
 
@@ -3305,6 +3465,7 @@ class SpectroBox(QMainWindow):
             self.lbl_slit_detect.setStyleSheet(f"color:{self._col('ok')}; font-weight:bold;")
             if not self._viseur_actif():
                 # Sans viseur, la fente est repérée directement sur l'image de guidage
+                self._fente_manuelle = slit_from_points((result.x1, result.y1), (result.x2, result.y2))
                 self.slit_rect.setPos(result.cx, result.cy)
                 self._log(f" Fente trouvée sur la caméra de guidage : ({result.cx:.0f}, {result.cy:.0f}) px")
                 return
@@ -3337,6 +3498,8 @@ class SpectroBox(QMainWindow):
             self.autofocus.stop()
         if self.sequence is not None and self.sequence.isRunning():
             self.sequence.stop()
+        if self._capture_worker is not None and self._capture_worker.isRunning():
+            self._capture_worker.stop()
 
         # 1bis. Stopper aussi les séquences pilotées par timer (astrophoto, photométrie)
         if self.ap_sequence_timer is not None and self.ap_sequence_timer.isActive():
@@ -3589,21 +3752,23 @@ class SpectroBox(QMainWindow):
                 drv = self.client.device_drivers[dev].lower()
                 dev_lower = dev.lower()
                 cat = d.get("category", "")
-                
+                # Type annoncé par le pilote (INDI DRIVER_INTERFACE) ; les mots-clés restent en secours
+                itf = self.client.device_interfaces.get(dev, 0)
+
                 if role in ("VISEUR", "GUIDE", "SCIENCE") or "CAMERAS" in cat:
-                    if any(k in drv for k in ("ccd", "camera", "asi", "qhy", "atik", "gphoto", "sbig", "toupcam", "playerone")) or "ccd" in dev_lower:
+                    if itf & 2 or any(k in drv for k in ("ccd", "camera", "asi", "qhy", "atik", "gphoto", "sbig", "toupcam", "playerone")) or "ccd" in dev_lower:
                         role_filtered.append(dev)
                 elif role == "MONTURE" or "MONTURE" in role or "MONTURES" in cat:
-                    if any(k in drv for k in ("telescope", "mount", "eqmod", "onstep", "lx200", "celestron", "ioptron", "meade", "synscan")) or "telescope" in dev_lower:
+                    if itf & 1 or any(k in drv for k in ("telescope", "mount", "eqmod", "onstep", "lx200", "celestron", "ioptron", "meade", "synscan")) or "telescope" in dev_lower:
                         role_filtered.append(dev)
                 elif role == "FOCUS" or "FOCUS" in role or "MISES AU POINT" in cat:
-                    if "focus" in drv or "sesto" in drv or "focus" in dev_lower:
+                    if itf & 8 or "focus" in drv or "sesto" in drv or "focus" in dev_lower:
                         role_filtered.append(dev)
                 elif role == "DOME" or "DOME" in role or "DOMES" in cat:
-                    if "dome" in drv or "rolloff" in drv or "dome" in dev_lower:
+                    if itf & 32 or "dome" in drv or "rolloff" in drv or "dome" in dev_lower:
                         role_filtered.append(dev)
                 elif role == "SPECTRO" or "SPECTRO" in role or "SPECTROSCOPIE" in cat:
-                    if any(k in drv for k in ("shelyak", "spectro", "calib")) or "spectro" in dev_lower:
+                    if itf & 8192 or any(k in drv for k in ("shelyak", "spectro", "calib")) or "spectro" in dev_lower:
                         role_filtered.append(dev)
             
             # Les simulateurs du rôle restent toujours proposés : on peut
@@ -3648,10 +3813,58 @@ class SpectroBox(QMainWindow):
             cb_device.blockSignals(False)
 
     # Astrophotographie
+    def _pose_materiel(self, quoi: str, quand_fini: Callable[[np.ndarray], None],
+                       en_echec: Optional[Callable[[], None]] = None, seconds: Optional[float] = None) -> bool:
+        """Matériel réel : une pose de la caméra SCIENCE, puis quand_fini(image) dans l'interface.
+
+        Renvoie False si on est en simulation (l'appelant fait alors son image simulée).
+        """
+        if self.mode() is not AppMode.HARDWARE:
+            return False
+        camera = self._device_actif("SCIENCE")
+        if not self.client.connected or not camera:
+            self._log(f" {quoi} : pas de caméra SCIENCE connectée", logging.WARNING)
+            if en_echec:
+                en_echec()
+            return True
+        if self._capture_worker is not None and self._capture_worker.isRunning():
+            self._log(f" {quoi} : une pose est déjà en cours")
+            return True
+        if seconds is None:
+            seconds = float(self.spin_expo_ap.value()) if hasattr(self, "spin_expo_ap") else 1.0
+        w = CaptureWorker(self.client, camera, seconds)
+
+        def fini(img, erreur):
+            if img is None:
+                self._log(f" {quoi} : {erreur}", logging.WARNING)
+                if en_echec:
+                    en_echec()
+            else:
+                quand_fini(img)
+        w.done_sig.connect(fini)
+        self._capture_worker = w
+        w.start()
+        return True
+
     def _capture_ap_single(self) -> None:
         self.btn_capture_ap.setEnabled(False)
         self.btn_capture_ap.setText("EXPOSITION EN COURS...")
         self._log(" Astrophoto : Début exposition unique...")
+
+        def remettre():
+            self.btn_capture_ap.setEnabled(True)
+            self.btn_capture_ap.setText("CAPTURER UNIQUE")
+
+        def recue(img):
+            if self.cb_dark_ap.isChecked() and self.dark_frame is not None and self.dark_frame.shape == img.shape:
+                img = np.clip(img - self.dark_frame, 0, None)
+            self.latest_astrophoto_img = img
+            self.view_sci_ap.setImage(img, autoLevels=True, axes={"x": 1, "y": 0})
+            remettre()
+            self._log(" Astrophoto : Image capturée avec succès.")
+
+        if self._pose_materiel("Astrophoto", recue, remettre):
+            return
         
         expo_ms = int(self.spin_expo_ap.value() * 1000)
         
@@ -3689,8 +3902,19 @@ class SpectroBox(QMainWindow):
             self._capture_ap_tick()
 
     def _capture_ap_tick(self) -> None:
+        if self.mode() is AppMode.HARDWARE and self._capture_worker is not None and self._capture_worker.isRunning():
+            return  # la pose précédente n'est pas finie : on attend le tour suivant
         self.ap_sequence_count += 1
-        self._log(f" Capturing sequence frame #{self.ap_sequence_count}...")
+        self._log(f" Séquence astrophoto : image n° {self.ap_sequence_count}…")
+
+        def recue(img):
+            if self.cb_dark_ap.isChecked() and self.dark_frame is not None and self.dark_frame.shape == img.shape:
+                img = np.clip(img - self.dark_frame, 0, None)
+            self.latest_astrophoto_img = img
+            self.view_sci_ap.setImage(img, autoLevels=True, axes={"x": 1, "y": 0})
+
+        if self._pose_materiel("Séquence astrophoto", recue):
+            return
         img = HighFiSimulators.generate_star_field(offset_x=np.random.normal(0, 3), offset_y=np.random.normal(0, 3))
         if self.cb_dark_ap.isChecked() and self.dark_frame is not None and self.dark_frame.shape == img.shape:
             img = np.clip(img - self.dark_frame, 0, None)
@@ -3784,12 +4008,20 @@ class SpectroBox(QMainWindow):
             self._capture_photo_sequence_tick()
 
     def _capture_photo_sequence_tick(self) -> None:
+        if self.mode() is AppMode.HARDWARE:
+            if self._capture_worker is not None and self._capture_worker.isRunning():
+                return
+            pose = float(self.spin_expo_ap.value()) if hasattr(self, "spin_expo_ap") else 2.0
+            self._pose_materiel("Photométrie", self._photo_image_recue, seconds=pose)
+            return
         # Simulation d'un transit dip (exoplanète)
         idx = len(self.lightcurve_data)
         # Baisse temporaire de 1.8% de l'étoile cible entre index 15 et 35
         factor = 0.982 if 15 <= idx <= 35 else 1.0
-        
         img = HighFiSimulators.generate_star_field(target_factor=factor)
+        self._photo_image_recue(img, bruit=True)
+
+    def _photo_image_recue(self, img: np.ndarray, bruit: bool = False) -> None:
         self.latest_photo_img = img
         self.view_sci_photo.setImage(img, autoLevels=True, axes={"x": 1, "y": 0})
         self._update_photo_markers()
@@ -3798,9 +4030,8 @@ class SpectroBox(QMainWindow):
             ft = self._get_flux(img, self.photo_target)
             fc = self._get_flux(img, self.photo_comp)
             ratio = ft / max(1.0, fc)
-            
-            # Ajouter un petit bruit pour réalisme
-            ratio += np.random.normal(0, 0.001)
+            if bruit:  # image simulée : petit bruit pour faire réaliste
+                ratio += np.random.normal(0, 0.001)
             
             self.lightcurve_data.append(ratio)
             self.curve_lightcurve.setData(self.lightcurve_data)

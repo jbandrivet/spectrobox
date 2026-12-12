@@ -24,11 +24,13 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 ![Le même écran en mode nuit](docs/images/autoguidage-rouge.png)
 
 > [!WARNING]
-> **Pas encore prêt pour le ciel.** En mode « Matériel réel », l'appli ne lit pas encore les images des caméras. Le spectre, le guidage et les photos restent simulés, même avec le vrai matériel branché.
+> **Pas encore essayé sous le ciel.** Depuis la version 1.3.0, en « Matériel réel », l'appli lit les images des caméras : GoTo puis reconnaissance du champ, recherche de la fente, étalonnage du guidage, étoile mise sur la fente et gardée dessus, poses du spectre, photos et photométrie. Tout cela a été essayé avec un simulateur INDI (une monture et deux caméras), pas encore avec une vraie caméra sur le ciel.
 >
-> Depuis la version 1.2.1, en « Matériel réel », **LANCER** fait seulement le GoTo : il attend que la monture soit arrivée, vérifie sa position, puis s'arrête. Il ne synchronise jamais la monture et n'envoie aucune impulsion de guidage tant que les images des caméras ne sont pas lues. Le bouton **ARRÊT** arrête aussi la monture.
+> L'étalonnage du guidage se fait une fois, sur une étoile loin de la fente, puis il est gardé (bouton **Refaire** dans GUIDAGE). La monture n'est synchronisée que si la reconnaissance du champ a réussi et que l'écart fait moins de 10°. Une monture parquée doit d'abord être déparquée (bouton **Déparquer**). Le bouton **ARRÊT** arrête la monture et les poses en cours.
 >
-> Le mode Simulation fonctionne entièrement. La découverte et la connexion INDI d'une vraie caméra ZWO ASI178MM ont été essayées et marchent.
+> Les lampes de calibration ne sont pas encore reliées aux pilotes Shelyak.
+>
+> Le mode Simulation fonctionne entièrement. La connexion INDI d'une vraie caméra ZWO ASI178MM et d'une vraie monture OnStep a été essayée et marche.
 
 ## Essayer sur un PC
 
@@ -140,6 +142,8 @@ gh release create v1.2.0 --title "SpectroBox 1.2.0" --notes "- ce qui change, en
 ```
 
 Une SpectroBox refuse une version dont le fichier `VERSION` ne correspond pas à l'étiquette.
+
+Pour ajouter un nouveau fichier à l'appli, écrire son nom dans un fichier `FICHIERS` à côté de `VERSION` (un nom par ligne), sinon la mise à jour ne le copie pas. Les SpectroBox en 1.2.2 ou avant ne lisent pas ce fichier : elles doivent d'abord passer en 1.3.0.
 
 ## Licence
 
