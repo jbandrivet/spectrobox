@@ -3446,7 +3446,42 @@ class SpectroBox(QMainWindow):
     # FOCUS
     # =======================================================================
 
+    def _manque_pour_focus(self, camera_aussi: bool) -> List[str]:
+        """Ce qui manque en matériel réel pour la mise au point (liste vide = tout est prêt)."""
+        if self.mode() is not AppMode.HARDWARE:
+            return []
+        if not self.client.connected:
+            return ["Le matériel n'est pas connecté : toucher CONNECTER (onglet Matériel)."]
+        manque = []
+        role_foc = self.cb_active_focuser.currentText()
+        foc = self._device_actif(role_foc) if role_foc else ""
+        if not foc:
+            manque.append("Aucun focuseur : cocher la ligne FOCUS dans l'onglet Matériel, puis CONNECTER.")
+        elif self.client.device_states.get(foc) != "Connected":
+            manque.append(f"Le focuseur « {foc} » n'est pas connecté : vérifier son câble, puis CONNECTER.")
+        elif not self.client.has_property(foc, "ABS_FOCUS_POSITION"):
+            manque.append(f"« {foc} » n'accepte pas de position de mise au point : "
+                          "choisir un autre appareil dans la ligne FOCUS.")
+        if camera_aussi:
+            cam = self._device_actif("SCIENCE")
+            if not cam:
+                manque.append("Aucune caméra pour juger la netteté : cocher la ligne SCIENCE "
+                              "dans l'onglet Matériel, puis CONNECTER.")
+            elif self.client.device_states.get(cam) != "Connected":
+                manque.append(f"La caméra « {cam} » n'est pas connectée : vérifier son câble, puis CONNECTER.")
+        return manque
+
+    def _dire_manque(self, titre: str, manque: List[str]) -> None:
+        for m in manque:
+            self._log(f" {titre} : {m}", logging.WARNING)
+        pi_hw.beep(0.8, 1)
+        QMessageBox.warning(self, titre, "\n\n".join(manque))
+
     def move_focus(self, step: int) -> None:
+        manque = self._manque_pour_focus(camera_aussi=False)
+        if manque:
+            self._dire_manque("Mise au point impossible", manque)
+            return
         new_pos = self.spin_focus.value() + step
         self.spin_focus.setValue(new_pos)
         focus_state.set_position(new_pos)
@@ -3496,6 +3531,10 @@ class SpectroBox(QMainWindow):
     def run_autofocus(self) -> None:
         if self.autofocus is not None and self.autofocus.isRunning():
             self._log(" Autofocus déjà en cours")
+            return
+        manque = self._manque_pour_focus(camera_aussi=True)
+        if manque:
+            self._dire_manque("Autofocus impossible", manque)
             return
         self.tabs.setCurrentIndex(3)
         self.btn_af.setEnabled(False)

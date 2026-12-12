@@ -1027,17 +1027,20 @@ class MasterIndiClient:
 
         parser = nouveau_lecteur()
         profondeur = 0
+        with self._lock:
+            ma_sock = self._sock      # la liaison de ce fil ; une reconnexion en ouvre une autre
         while True:
             with self._lock:
                 sock = self._sock
                 connected = self._connected
-            if not (sock and connected):
+            if not (sock and connected) or sock is not ma_sock:
                 break
             try:
                 data = sock.recv(262144)
                 if not data:
                     with self._lock:
-                        self._connected = False
+                        if self._sock is ma_sock:     # ne pas couper la nouvelle liaison
+                            self._connected = False
                     break
                 try:
                     parser.feed(data)
@@ -1061,7 +1064,8 @@ class MasterIndiClient:
             except Exception as e:
                 logger.debug("INDI listener exception: %s", e)
                 with self._lock:
-                    self._connected = False
+                    if self._sock is ma_sock:         # ne pas couper la nouvelle liaison
+                        self._connected = False
                 break
 
     def _handle_element(self, elem) -> None:
