@@ -51,6 +51,7 @@ import atexit
 import json
 import logging
 import os
+import shutil
 import subprocess
 import time
 from collections import deque
@@ -71,7 +72,7 @@ from PyQt6.QtWidgets import (
     QDialog, QDoubleSpinBox, QFileDialog, QGraphicsRectItem, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QProgressBar, QProgressDialog, QPushButton, QSpinBox, QStackedWidget, QStatusBar,
-    QTabWidget, QTextEdit, QVBoxLayout, QWidget,
+    QTabWidget, QTextEdit, QVBoxLayout, QWidget, QScrollArea, QStyledItemDelegate,
 )
 import pyqtgraph as pg
 
@@ -310,7 +311,7 @@ class AddDeviceDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Ajouter un peripherique")
         # Thème appliqué globalement via QApplication.setStyleSheet (Windows 95 gris ou rouge)
-        self.setFixedSize(360, 220)
+        self.setMinimumSize(520, 300)
         
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
@@ -347,7 +348,7 @@ class AstroModeSelectorDialog(QDialog):
         self._last_mode = last_mode
         self.setWindowTitle("AstroBox - Mode de démarrage")
         self.setModal(True)
-        self.setFixedSize(450, 320)
+        self.setMinimumSize(620, 460)
         # Thème appliqué globalement via QApplication.setStyleSheet (Windows 95 gris ou rouge)
         
         lay = QVBoxLayout(self)
@@ -361,18 +362,18 @@ class AstroModeSelectorDialog(QDialog):
         lay.addWidget(lbl_title)
 
         lbl_sub = QLabel("Sélectionnez votre discipline d'observation :")
-        lbl_sub.setStyleSheet("font-size: 14px; font-weight: bold;")
+        lbl_sub.setStyleSheet("font-size: 17px; font-weight: bold;")
         lbl_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(lbl_sub)
         
         self.btn_astrophoto = QPushButton("Astrophotographie Classique (Imagerie)")
-        self.btn_astrophoto.setStyleSheet("padding: 10px; font-size: 13px; font-weight: bold;")
+        self.btn_astrophoto.setStyleSheet("padding: 16px; font-size: 18px; font-weight: bold;")
         
         self.btn_spectro = QPushButton("Science - Spectroscopie (Alpy / Shelyak / Lisa)")
-        self.btn_spectro.setStyleSheet("padding: 10px; font-size: 13px; font-weight: bold;")
+        self.btn_spectro.setStyleSheet("padding: 16px; font-size: 18px; font-weight: bold;")
         
         self.btn_photometry = QPushButton("Science - Photométrie (Exoplanètes / Transit)")
-        self.btn_photometry.setStyleSheet("padding: 10px; font-size: 13px; font-weight: bold;")
+        self.btn_photometry.setStyleSheet("padding: 16px; font-size: 18px; font-weight: bold;")
         
         lay.addWidget(self.btn_astrophoto)
         lay.addWidget(self.btn_spectro)
@@ -577,6 +578,7 @@ class SpectroBox(QMainWindow):
 
         # --- UI ------------------------------------------------------
         self._build_ui()
+        self._listes_tactiles()
         self._install_shortcuts()
         self._load_settings()
         self.upd_coords()
@@ -619,7 +621,7 @@ class SpectroBox(QMainWindow):
         # ── 1. BARRE SUPÉRIEURE ──────────────────────────────────────────────
         header_widget = QWidget()
         header_widget.setObjectName("AsiairHeader")
-        header_widget.setFixedHeight(40)
+        header_widget.setFixedHeight(66)
         top_bar = QHBoxLayout(header_widget)
         top_bar.setContentsMargins(8, 4, 8, 4)
         top_bar.setSpacing(8)
@@ -741,7 +743,7 @@ class SpectroBox(QMainWindow):
     def _build_left_panel(self) -> QWidget:
         panel = QWidget()
         panel.setObjectName("AsiairLeftDock")
-        panel.setFixedWidth(410)
+        panel.setFixedWidth(560)
         lay = QVBoxLayout(panel)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
@@ -794,8 +796,17 @@ class SpectroBox(QMainWindow):
         lay_logs.setSpacing(6)
         lay_logs.addWidget(self._group_logs())
 
-        self.left_dock_stack.addWidget(page_mission)
-        self.left_dock_stack.addWidget(page_hw)
+        def defilante(page: QWidget) -> QScrollArea:
+            # Écran tactile : si une page dépasse, elle défile (grosse barre à droite)
+            zone = QScrollArea()
+            zone.setWidget(page)
+            zone.setWidgetResizable(True)
+            zone.setFrameShape(QScrollArea.Shape.NoFrame)
+            zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            return zone
+
+        self.left_dock_stack.addWidget(defilante(page_mission))
+        self.left_dock_stack.addWidget(defilante(page_hw))
         self.left_dock_stack.addWidget(page_logs)
         self.dock_btn_group.idClicked.connect(self.left_dock_stack.setCurrentIndex)
         lay.addWidget(self.left_dock_stack, 1)
@@ -809,7 +820,7 @@ class SpectroBox(QMainWindow):
         """Rail vertical droit d'acquisition : Pose, Stack, Déclencheur, Arrêt et raccourcis."""
         rail = QWidget()
         rail.setObjectName("AsiairRightRail")
-        rail.setFixedWidth(110)
+        rail.setFixedWidth(200)
         lay = QVBoxLayout(rail)
         lay.setContentsMargins(8, 10, 8, 10)
         lay.setSpacing(8)
@@ -834,13 +845,13 @@ class SpectroBox(QMainWindow):
         # Bouton déclencheur principal
         self.btn_go.setObjectName("ShutterGoBtn")
         self.btn_go.setText("LANCER")
-        self.btn_go.setMinimumHeight(40)
+        self.btn_go.setMinimumHeight(100)
         lay.addWidget(self.btn_go)
 
         # Bouton d'arrêt
         self.btn_stop.setObjectName("ShutterStopBtn")
         self.btn_stop.setText("ARRÊT")
-        self.btn_stop.setMinimumHeight(32)
+        self.btn_stop.setMinimumHeight(80)
         lay.addWidget(self.btn_stop)
 
         lay.addStretch(1)
@@ -854,16 +865,19 @@ class SpectroBox(QMainWindow):
         btn_quick_slit = QPushButton("Fente")
         btn_quick_slit.setToolTip("Détecter automatiquement la fente sur l'image du viseur")
         btn_quick_slit.clicked.connect(self._detect_slit)
+        btn_quick_slit.setMinimumHeight(56)
         lay.addWidget(btn_quick_slit)
 
         btn_quick_af = QPushButton("Autofocus")
         btn_quick_af.setToolTip("Lancer l'autofocus parabolique (Ctrl+F)")
         btn_quick_af.clicked.connect(self.run_autofocus)
+        btn_quick_af.setMinimumHeight(56)
         lay.addWidget(btn_quick_af)
 
         btn_quick_cal = QPushButton("Calib. λ")
         btn_quick_cal.setToolTip("Ouvrir l'outil de calibration spectrale")
         btn_quick_cal.clicked.connect(self._open_calibration)
+        btn_quick_cal.setMinimumHeight(56)
         lay.addWidget(btn_quick_cal)
 
         return rail
@@ -1087,9 +1101,9 @@ class SpectroBox(QMainWindow):
         self.dec_spin.setDecimals(4)
         self.dec_spin.setSuffix(" °")
         coords.addWidget(QLabel("AD:"))
-        coords.addWidget(self.ra_spin)
+        coords.addWidget(self.ra_spin, 1)
         coords.addWidget(QLabel("DEC:"))
-        coords.addWidget(self.dec_spin)
+        coords.addWidget(self.dec_spin, 1)
         lay.addLayout(coords)
 
         # Pose + stacking + Barres de progression + Boutons (affichés dans le rail droit ASIAIR et bas du dock)
@@ -1144,7 +1158,7 @@ class SpectroBox(QMainWindow):
         btn_fpp = QPushButton(">>")
         btn_fpp.clicked.connect(lambda: self.move_focus(500))
         row.addWidget(btn_ffm); row.addWidget(btn_fm)
-        row.addWidget(self.spin_focus)
+        row.addWidget(self.spin_focus, 3)
         row.addWidget(btn_fp); row.addWidget(btn_fpp)
         lay.addLayout(row)
 
@@ -1252,7 +1266,7 @@ class SpectroBox(QMainWindow):
 
         self.lbl_slit_status = QLabel("En attente…")
         self.lbl_slit_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_slit_status.setStyleSheet("font-size:13px; font-weight:bold; padding:4px;")
+        self.lbl_slit_status.setStyleSheet("font-size:17px; font-weight:bold; padding:6px;")
         lay.addWidget(self.lbl_slit_status)
 
         self.view_guide = pg.ImageView()
@@ -1400,7 +1414,7 @@ class SpectroBox(QMainWindow):
         
         self.lbl_focus_score = QLabel("Focus Spectroscopique (Netteté) : —")
         self.lbl_focus_score.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_focus_score.setStyleSheet("font-size: 13px; font-weight: bold; padding: 4px;")
+        self.lbl_focus_score.setStyleSheet("font-size: 17px; font-weight: bold; padding: 6px;")
         lay_spectro.addWidget(self.lbl_focus_score)
         
         btn_row = QHBoxLayout()
@@ -1532,12 +1546,12 @@ class SpectroBox(QMainWindow):
 
         lay_status.addWidget(QLabel("Azimut dôme :"), 1, 0)
         self.lbl_dome_az = QLabel("0.0°")
-        self.lbl_dome_az.setStyleSheet("font-size:14px; font-weight:bold;")
+        self.lbl_dome_az.setStyleSheet("font-size:18px; font-weight:bold;")
         lay_status.addWidget(self.lbl_dome_az, 1, 1)
 
         lay_status.addWidget(QLabel("Azimut télescope :"), 2, 0)
         self.lbl_tel_az = QLabel("0.0°")
-        self.lbl_tel_az.setStyleSheet("font-size:14px; font-weight:bold;")
+        self.lbl_tel_az.setStyleSheet("font-size:18px; font-weight:bold;")
         lay_status.addWidget(self.lbl_tel_az, 2, 1)
 
         lay_status.addWidget(QLabel("Cimier (Shutter) :"), 3, 0)
@@ -2005,13 +2019,13 @@ class SpectroBox(QMainWindow):
         led.setProperty("etat_led", state)
         led.setObjectName("LedOn" if state == "on" else ("LedBusy" if state == "busy" else "LedOff"))
         fond, bord = self._col(f"led_{state}")
-        led.setStyleSheet(f"background:{fond}; border:1px solid {bord}; "
-                          "border-radius:4px; min-width:10px; min-height:10px;")
+        led.setStyleSheet(f"background:{fond}; border:2px solid {bord}; "
+                          "border-radius:10px; min-width:20px; min-height:20px; max-width:20px; max-height:20px;")
 
     def _set_slit_banner(self, ok: bool) -> None:
         self._slit_banner_ok = ok
         self.lbl_slit_status.setStyleSheet(
-            "font-size:14px; font-weight:bold; padding:4px; "
+            "font-size:18px; font-weight:bold; padding:6px; "
             + self._col("banner_ok" if ok else "banner_bad"))
 
     def _retheme_graphics(self) -> None:
@@ -2316,10 +2330,15 @@ class SpectroBox(QMainWindow):
             for role, d in self.devices.items():
                 self._set_led(d["led"], "bad")
         
+        else:
+            # CONNECTER lance lui-même le serveur INDI s'il le faut
+            self.btn_con.setEnabled(True)
+            QTimer.singleShot(800, self._serveur_auto)
+
         self.btn_go.setEnabled(simu or self.client.connected)
         self._log(
             " Simulation — images NASA, aucun INDI requis" if simu
-            else " Matériel réel — démarrer le serveur INDI"
+            else " Matériel réel — appuyer sur CONNECTER (onglet Matériel)"
         )
         # Reset état affichage
         self._spectrum_ready = False
@@ -2330,37 +2349,78 @@ class SpectroBox(QMainWindow):
     # SERVEUR & CONNEXION INDI
     # =======================================================================
 
-    def _toggle_server(self) -> None:
-        if self.mode() is AppMode.SIMULATION:
-            return
-        if self.btn_srv.isChecked():
-            installed, info = IndiServerManager.check_indi_installed()
-            if not installed:
-                self.btn_srv.setChecked(False)
-                self._show_indi_missing_dialog()
-                return
+    def _pilote_absent(self, d: dict) -> bool:
+        """Matériel réel : le pilote de cette ligne n'est pas installé sur cette machine."""
+        if self.mode() is not AppMode.HARDWARE:
+            return False
+        progs = IndiServerManager.resoudre([self._combo_driver_binary(d["driver"])])
+        return bool(progs) and shutil.which(progs[0]) is None
 
-            drivers = [self._combo_driver_binary(d["driver"])
-                       for d in self.devices.values() if d["active"].isChecked()]
-            ok, reason = self.server.start(drivers)
-            if ok:
-                self._log(f" Serveur INDI : {self.server.diagnostic}")
-                self.btn_con.setEnabled(True)
-                # Le choix du matériel est gardé même si la connexion échoue ensuite
-                self._save_settings()
+    def _pilotes_coches(self) -> List[str]:
+        """Programmes des pilotes des lignes cochées (ceux que le serveur INDI doit lancer)."""
+        return IndiServerManager.resoudre([self._combo_driver_binary(d["driver"])
+                                           for d in self.devices.values() if d["active"].isChecked()])
+
+    def _demarrer_serveur(self, interactif: bool) -> bool:
+        """Lance le serveur INDI avec les pilotes des lignes cochées. Les pilotes absents de
+        la machine sont laissés de côté (avec un message), pour ne pas faire tomber les autres."""
+        installed, _info = IndiServerManager.check_indi_installed()
+        if not installed:
+            self.btn_srv.setChecked(False)
+            if interactif:
+                self._show_indi_missing_dialog()
             else:
-                self.btn_srv.setChecked(False)
+                self._log(" INDI n'est pas installé : seul le mode Simulation est possible", logging.WARNING)
+            return False
+        presents = []
+        for p in self._pilotes_coches():
+            if shutil.which(p):
+                presents.append(p)
+            else:
+                self._log(f" Pilote {p} absent de cette machine : sa ligne est laissée de côté", logging.WARNING)
+        if not presents:
+            self.btn_srv.setChecked(False)
+            self._log(" Aucun pilote à lancer : cocher le matériel dans l'onglet Matériel", logging.WARNING)
+            return False
+        ok, reason = self.server.start(presents)
+        if not ok:
+            self.btn_srv.setChecked(False)
+            if interactif:
                 self._show_error_dialog(
                     "Erreur démarrage INDI",
                     f"<b>Impossible de démarrer indiserver.</b><br><br>"
                     f"{self.server.diagnostic.replace(chr(10), '<br>')}"
                 )
-                self._log(f" INDI : {reason}", logging.ERROR)
+            self._log(f" INDI : {reason} — {self.server.diagnostic}", logging.ERROR)
+            return False
+        self.btn_srv.setChecked(True)
+        self.btn_con.setEnabled(True)
+        self._log(f" Serveur INDI : {self.server.diagnostic} — pilotes : {', '.join(presents)}")
+        # Le choix du matériel est gardé même si la connexion échoue ensuite
+        self._save_settings()
+        return True
+
+    def _serveur_auto(self) -> None:
+        """Au démarrage (et au passage en Matériel réel) : serveur INDI lancé tout seul,
+        il ne reste qu'à appuyer sur CONNECTER."""
+        if self.mode() is AppMode.SIMULATION or self.server.en_marche():
+            return
+        if IndiServerManager.port_occupe():
+            self._log(" Un serveur INDI tourne déjà sur cette machine (Ekos ?) : l'appli s'en servira")
+            return
+        if self._demarrer_serveur(interactif=False):
+            self._log(" Serveur INDI démarré tout seul : appuyer sur CONNECTER pour relier le matériel")
+
+    def _toggle_server(self) -> None:
+        if self.mode() is AppMode.SIMULATION:
+            return
+        if self.btn_srv.isChecked():
+            self._demarrer_serveur(interactif=True)
         else:
+            self.client.disconnect()
             self.server.stop()
-            self.btn_con.setEnabled(False)
             self.btn_go.setEnabled(False)
-            self._log(" Serveur INDI arrêté")
+            self._log(" Serveur INDI arrêté (CONNECTER le relance)")
 
     def _show_indi_missing_dialog(self) -> None:
         msg = (
@@ -2700,6 +2760,19 @@ class SpectroBox(QMainWindow):
                     subprocess.run(["sudo", "poweroff"])
 
     def _connect_devices(self) -> None:
+        if self.mode() is AppMode.HARDWARE:
+            # LANCER se rallume quand tout le matériel coché aura répondu
+            self.btn_go.setEnabled(False)
+            voulus = [p for p in self._pilotes_coches() if shutil.which(p)]
+            if self.server.en_marche():
+                if sorted(voulus) != sorted(self.server.pilotes):
+                    self._log(" Choix du matériel changé : serveur INDI relancé avec les nouveaux pilotes")
+                    self.client.disconnect()
+                    if not self._demarrer_serveur(interactif=True):
+                        return
+            elif not IndiServerManager.port_occupe():
+                if not self._demarrer_serveur(interactif=True):
+                    return
         ok, msg = self.client.connect()
         if not ok:
             self._log(f" Connexion INDI : {msg}", logging.ERROR)
@@ -2715,7 +2788,7 @@ class SpectroBox(QMainWindow):
         self._port_absent_signale = False
         self._refresh_discovered_devices()
         for role, d in self.devices.items():
-            if not d["active"].isChecked():
+            if not d["active"].isChecked() or self._pilote_absent(d):
                 continue
             device_name = self._resolve_device_name(role)
             if device_name:
@@ -2763,6 +2836,9 @@ class SpectroBox(QMainWindow):
             if not d["active"].isChecked():
                 self._set_led(d["led"], "idle")
                 continue
+            if self._pilote_absent(d):
+                self._set_led(d["led"], "bad")   # pilote pas installé : ligne laissée de côté
+                continue
             device_name = self._resolve_device_name(role)
             # En mode matériel, on ne fait confiance qu'à l'état INDI réel —
             # même pour les drivers simulateurs (ils se connectent vraiment).
@@ -2795,7 +2871,7 @@ class SpectroBox(QMainWindow):
             else:
                 failed = []
                 for role, d in self.devices.items():
-                    if not d["active"].isChecked():
+                    if not d["active"].isChecked() or self._pilote_absent(d):
                         continue
                     device_name = self._resolve_device_name(role)
                     if self.mode() is AppMode.SIMULATION:
@@ -3636,6 +3712,33 @@ class SpectroBox(QMainWindow):
         cb_device.setToolTip(cb_device.currentText())
 
         self._hw_widgets.extend([cb_active, cb_driver, cb_device, led])
+        for cb in (cb_driver, cb_device):
+            cb.setItemDelegate(QStyledItemDelegate(cb))
+            # Les listes peuvent rétrécir pour tenir dans le panneau ; la liste dépliée reste large
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(6)
+        self.hw_grid.setColumnStretch(1, 1)
+        self.hw_grid.setColumnStretch(2, 1)
+
+    def _noms_par_le_debut(self) -> None:
+        """Listes du matériel où l'on peut écrire : un nom trop long est montré par son début."""
+        for d in self.devices.values():
+            for cb in (d["driver"], d["device"]):
+                le = cb.lineEdit() if cb.isEditable() else None
+                if le is not None and not le.hasFocus():
+                    le.setCursorPosition(0)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self._noms_par_le_debut)
+
+    def _listes_tactiles(self) -> None:
+        """Écran tactile : lignes des listes déroulantes assez hautes pour le doigt."""
+        for cb in self.findChildren(QComboBox):
+            cb.setItemDelegate(QStyledItemDelegate(cb))
+            c = cb.completer()
+            if c is not None and c.popup() is not None:
+                c.popup().setItemDelegate(QStyledItemDelegate(c.popup()))
 
     def _add_custom_device(self) -> None:
         dlg = AddDeviceDialog(self)
@@ -3811,6 +3914,7 @@ class SpectroBox(QMainWindow):
             elif current in items:
                 cb_device.setCurrentText(current)
             cb_device.blockSignals(False)
+        self._noms_par_le_debut()
 
     # Astrophotographie
     def _pose_materiel(self, quoi: str, quand_fini: Callable[[np.ndarray], None],
@@ -4077,13 +4181,13 @@ class SpectroBox(QMainWindow):
         
         # Calibration Lamp (Neon)
         lbl_neon = QLabel("Lampe de Calibration (Néon/Thorium) :")
-        lbl_neon.setStyleSheet("font-size: 13px; font-weight: bold;")
+        lbl_neon.setStyleSheet("font-size: 17px; font-weight: bold;")
         self.btn_lamp_neon = QPushButton("NÉON ALLUMÉ")
         self.btn_lamp_neon.setCheckable(True)
         self.btn_lamp_neon.clicked.connect(self._toggle_neon_lamp)
         
         self.led_neon = QLabel()
-        self.led_neon.setFixedSize(16, 16)
+        self.led_neon.setFixedSize(22, 22)
         self.led_neon.setObjectName("LedOff")
         
         grid.addWidget(lbl_neon, 0, 0)
@@ -4092,13 +4196,13 @@ class SpectroBox(QMainWindow):
         
         # Flat Lamp (Halogen)
         lbl_flat = QLabel("Lampe de Flat (Halogène) :")
-        lbl_flat.setStyleSheet("font-size: 13px; font-weight: bold;")
+        lbl_flat.setStyleSheet("font-size: 17px; font-weight: bold;")
         self.btn_lamp_flat = QPushButton("HALOGÈNE ALLUMÉ")
         self.btn_lamp_flat.setCheckable(True)
         self.btn_lamp_flat.clicked.connect(self._toggle_flat_lamp)
         
         self.led_flat = QLabel()
-        self.led_flat.setFixedSize(16, 16)
+        self.led_flat.setFixedSize(22, 22)
         self.led_flat.setObjectName("LedOff")
         
         grid.addWidget(lbl_flat, 1, 0)

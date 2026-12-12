@@ -255,11 +255,13 @@ WIN95_COLORS = {
     "blanc": dict(face="#C0C0C0", light="#FFFFFF", mid="#DFDFDF", dark="#808080", shadow="#000000",
                   base="#FFFFFF", text="#000000", text_off="#808080", sel="#000080", sel_text="#FFFFFF",
                   title1="#000080", title2="#1084D0", title_text="#FFFFFF", chunk="#000080",
-                  led_on="#00C000", led_on_b="#006000", led_off="#C00000", led_off_b="#600000"),
+                  led_on="#00C000", led_on_b="#006000", led_off="#C00000", led_off_b="#600000",
+                  go_text="#006400", stop_text="#B00000"),
     "rouge": dict(face="#1A0000", light="#7A0000", mid="#3A0000", dark="#300000", shadow="#000000",
                   base="#080000", text="#EE2222", text_off="#661111", sel="#880000", sel_text="#FF8080",
                   title1="#550000", title2="#2A0000", title_text="#FF4444", chunk="#990000",
-                  led_on="#CC0000", led_on_b="#FF3333", led_off="#330000", led_off_b="#660000"),
+                  led_on="#CC0000", led_on_b="#FF3333", led_off="#330000", led_off_b="#660000",
+                  go_text="#FF4444", stop_text="#FF4444"),
 }
 
 
@@ -275,12 +277,36 @@ def _arrow_files(color: str) -> tuple:
     name = color.lstrip("#")
     paths = []
     for sens, pts in (("haut", "0,5 7,5 3.5,1"), ("bas", "0,1 7,1 3.5,5")):
-        f = os.path.join(d, f"fleche_{sens}_{name}.svg")
+        f = os.path.join(d, f"fleche2_{sens}_{name}.svg")
         if not os.path.exists(f):
             try:
                 with open(f, "w") as fh:
-                    fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="7" height="6">'
+                    fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="7" height="6" viewBox="0 0 7 6">'
                              f'<polygon points="{pts}" fill="{color}"/></svg>')
+            except OSError:
+                pass
+        paths.append(f.replace("\\", "/"))
+    return tuple(paths)
+
+
+def _signe_files(color: str) -> tuple:
+    """Signes + et − en SVG (traits épais), pour les boutons des champs à chiffres."""
+    import os
+    d = os.path.join(os.path.expanduser("~"), ".cache", "spectrobox")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        import tempfile
+        d = tempfile.gettempdir()
+    name = color.lstrip("#")
+    paths = []
+    for nom, trait in (("plus", "M2 9H16M9 2V16"), ("moins", "M2 9H16")):
+        f = os.path.join(d, f"signe_{nom}_{name}.svg")
+        if not os.path.exists(f):
+            try:
+                with open(f, "w") as fh:
+                    fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">'
+                             f'<path d="{trait}" stroke="{color}" stroke-width="3" fill="none"/></svg>')
             except OSError:
                 pass
         paths.append(f.replace("\\", "/"))
@@ -296,11 +322,11 @@ def _check_file(color: str) -> str:
     except OSError:
         import tempfile
         d = tempfile.gettempdir()
-    f = os.path.join(d, f"coche_{color.lstrip('#')}.svg")
+    f = os.path.join(d, f"coche2_{color.lstrip('#')}.svg")
     if not os.path.exists(f):
         try:
             with open(f, "w") as fh:
-                fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">'
+                fh.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 9 9">'
                          f'<polyline points="1.5,4.5 3.6,7 7.8,1.8" fill="none" stroke="{color}" '
                          f'stroke-width="1.8"/></svg>')
         except OSError:
@@ -308,9 +334,17 @@ def _check_file(color: str) -> str:
     return f.replace("\\", "/")
 
 
+# Tailles pour l'écran tactile : cibles d'au moins 44 px, texte lisible à bout de bras
+TACTILE_POLICE = 15      # px
+TACTILE_HAUTEUR = 44     # px, hauteur mini des boutons, listes et champs
+TACTILE_BOUTON_CHAMP = 46  # px, largeur des boutons − et + des champs à chiffres
+
+
 def _win95_qss(c: dict) -> str:
     up, down = _arrow_files(c["text"])
+    plus, moins = _signe_files(c["text"])
     coche = _check_file(c["text"])
+    P, H, B = TACTILE_POLICE, TACTILE_HAUTEUR, TACTILE_BOUTON_CHAMP
     raised = (f"border-top: 2px solid {c['light']}; border-left: 2px solid {c['light']}; "
               f"border-bottom: 2px solid {c['shadow']}; border-right: 2px solid {c['shadow']};")
     sunken = (f"border-top: 2px solid {c['dark']}; border-left: 2px solid {c['dark']}; "
@@ -319,30 +353,31 @@ def _win95_qss(c: dict) -> str:
 QMainWindow, QDialog, QWidget {{
     background-color: {c['face']};
     color: {c['text']};
-    font-family: 'MS Sans Serif', 'Liberation Sans', 'DejaVu Sans', sans-serif;
-    font-size: 11px;
+    font-family: 'Liberation Sans', 'DejaVu Sans', 'MS Sans Serif', sans-serif;
+    font-size: {P}px;
 }}
 QWidget#AsiairHeader {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {c['title1']}, stop:1 {c['title2']});
     color: {c['title_text']};
 }}
-QWidget#AsiairHeader QLabel {{ color: {c['title_text']}; font-weight: bold; }}
-QWidget#AsiairHeader QLabel#TelemetryPill {{ color: {c['text']}; background: {c['base']}; }}
+QWidget#AsiairHeader QLabel {{ color: {c['title_text']}; font-weight: bold; font-size: {P + 3}px; }}
+QWidget#AsiairHeader QLabel#TelemetryPill {{ color: {c['text']}; background: {c['base']}; font-size: {P}px; }}
 QWidget#AsiairLeftDock, QWidget#AsiairRightRail {{
     background-color: {c['face']};
     {raised}
 }}
 QGroupBox {{
     border: 2px groove {c['mid']};
-    margin-top: 14px;
-    padding-top: 6px;
+    margin-top: 22px;
+    padding-top: 10px;
     font-weight: bold;
+    font-size: {P}px;
     background-color: {c['face']};
 }}
 QGroupBox::title {{
     subcontrol-origin: margin;
-    left: 8px;
-    padding: 0 3px;
+    left: 10px;
+    padding: 0 4px;
     color: {c['text']};
     background: {c['face']};
 }}
@@ -350,54 +385,75 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     background: {c['base']};
     color: {c['text']};
     {sunken}
-    padding: 2px 4px;
+    padding: 2px 8px;
+    min-height: {H - 8}px;
     border-radius: 0px;
     selection-background-color: {c['sel']};
     selection-color: {c['sel_text']};
 }}
-QComboBox::drop-down, QSpinBox::up-button, QSpinBox::down-button,
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: {B}px;
     background: {c['face']};
-    border-top: 1px solid {c['light']}; border-left: 1px solid {c['light']};
-    border-bottom: 1px solid {c['shadow']}; border-right: 1px solid {c['shadow']};
-    width: 14px;
+    border-top: 2px solid {c['light']}; border-left: 2px solid {c['light']};
+    border-bottom: 2px solid {c['shadow']}; border-right: 2px solid {c['shadow']};
 }}
-QComboBox::down-arrow, QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-    image: url({down}); width: 7px; height: 6px;
+QComboBox::down-arrow {{ image: url({down}); width: 16px; height: 12px; }}
+QComboBox::down-arrow:on {{ top: 1px; left: 1px; }}
+QSpinBox, QDoubleSpinBox {{ padding: 2px 4px; }}
+QSpinBox::up-button, QDoubleSpinBox::up-button,
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: {B}px;
+    background: {c['face']};
+    border-top: 2px solid {c['light']}; border-left: 2px solid {c['light']};
+    border-bottom: 2px solid {c['shadow']}; border-right: 2px solid {c['shadow']};
 }}
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-    image: url({up}); width: 7px; height: 6px;
+QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-position: center right; height: {H - 4}px; }}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-position: center left; height: {H - 4}px; }}
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
+    background: {c['mid']};
+    border-top: 2px solid {c['dark']}; border-left: 2px solid {c['dark']};
+    border-bottom: 2px solid {c['light']}; border-right: 2px solid {c['light']};
 }}
-QComboBox QAbstractItemView {{
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({plus}); width: 18px; height: 18px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({moins}); width: 18px; height: 18px; }}
+QComboBox QAbstractItemView, QListView {{
     background: {c['base']};
     color: {c['text']};
     selection-background-color: {c['sel']};
     selection-color: {c['sel_text']};
-    border: 1px solid {c['shadow']};
+    border: 2px solid {c['shadow']};
+    font-size: {P}px;
 }}
+QComboBox QAbstractItemView::item, QListView::item {{ min-height: {H}px; padding: 0 8px; }}
 QPushButton {{
     background: {c['face']};
     color: {c['text']};
     {raised}
     border-radius: 0px;
-    padding: 3px 10px;
-    font-weight: normal;
+    padding: 6px 14px;
+    min-height: {H - 16}px;
+    font-weight: bold;
 }}
 QPushButton:hover {{ color: {c['text']}; }}
 QPushButton:pressed, QPushButton:checked {{
     background: {c['mid']};
     {sunken}
-    padding: 4px 9px 2px 11px;
+    padding: 7px 13px 5px 15px;
 }}
-QPushButton:checked {{ font-weight: bold; }}
 QPushButton:disabled {{ color: {c['text_off']}; }}
-QPushButton#DockNavBtn {{ padding: 5px 8px; font-weight: bold; }}
-QPushButton#ShutterGoBtn {{ font-weight: bold; font-size: 12px; padding: 8px 6px; }}
-QPushButton#ShutterStopBtn {{ font-weight: bold; padding: 6px; }}
+QDialogButtonBox QPushButton, QMessageBox QPushButton {{ min-width: 130px; min-height: {H}px; }}
+QPushButton#DockNavBtn {{ padding: 8px 8px; min-height: {H - 8}px; font-size: {P + 1}px; }}
+QPushButton#ShutterGoBtn {{ font-weight: bold; font-size: {P + 7}px; padding: 10px 4px; color: {c['go_text']}; }}
+QPushButton#ShutterStopBtn {{ font-weight: bold; font-size: {P + 7}px; padding: 10px 4px; color: {c['stop_text']}; }}
+QPushButton#ShutterGoBtn:disabled {{ color: {c['text_off']}; }}
 QLabel#TelemetryPill {{
     background: {c['base']};
     {sunken}
-    padding: 1px 8px;
+    padding: 4px 12px;
     color: {c['text']};
     font-weight: bold;
 }}
@@ -405,19 +461,19 @@ QTextEdit, QPlainTextEdit, QListWidget, QTableWidget, QTreeWidget {{
     background: {c['base']};
     color: {c['text']};
     {sunken}
-    font-family: 'Liberation Mono', 'Courier New', monospace;
-    font-size: 11px;
+    font-family: 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New', monospace;
+    font-size: {P - 2}px;
 }}
 QProgressBar {{
     background: {c['base']};
     {sunken}
     text-align: center;
     color: {c['text']};
-    height: 16px;
+    min-height: 24px;
 }}
 QProgressBar::chunk {{
     background-color: {c['chunk']};
-    width: 8px;
+    width: 10px;
     margin: 1px;
 }}
 QTabWidget::pane {{
@@ -428,45 +484,54 @@ QTabWidget::pane {{
 QTabBar::tab {{
     background: {c['face']};
     color: {c['text']};
-    padding: 3px 12px;
+    padding: 10px 22px;
+    min-height: {H - 22}px;
+    font-weight: bold;
     border-top: 2px solid {c['light']}; border-left: 2px solid {c['light']};
     border-right: 2px solid {c['shadow']}; border-bottom: none;
     border-top-left-radius: 3px; border-top-right-radius: 3px;
-    margin-right: 1px; margin-top: 2px;
+    margin-right: 2px; margin-top: 3px;
 }}
-QTabBar::tab:selected {{ margin-top: 0px; padding-bottom: 5px; font-weight: bold; }}
-QSlider::groove:horizontal {{ background: {c['base']}; {sunken} height: 2px; }}
+QTabBar::tab:selected {{ margin-top: 0px; padding-bottom: 13px; background: {c['mid']}; }}
+QSlider {{ min-height: {H}px; }}
+QSlider::groove:horizontal {{ background: {c['base']}; {sunken} height: 8px; }}
 QSlider::handle:horizontal {{
     background: {c['face']};
     {raised}
-    width: 10px;
-    margin: -8px 0;
+    width: 30px;
+    margin: -16px 0;
 }}
-QScrollBar:vertical, QScrollBar:horizontal {{ background: {c['mid']}; }}
-QScrollBar::handle {{ background: {c['face']}; {raised} min-height: 16px; min-width: 16px; }}
+QScrollBar:vertical {{ background: {c['mid']}; width: 34px; margin: 0; }}
+QScrollBar:horizontal {{ background: {c['mid']}; height: 34px; margin: 0; }}
+QScrollBar::handle {{ background: {c['face']}; {raised} min-height: 60px; min-width: 60px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; border: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: {c['mid']}; }}
 QLabel {{ background: transparent; color: {c['text']}; }}
-QCheckBox, QRadioButton {{ background: transparent; color: {c['text']}; }}
-QCheckBox::indicator {{
-    width: 11px; height: 11px;
+QCheckBox, QRadioButton {{ background: transparent; color: {c['text']}; spacing: 10px; min-height: {H - 8}px; }}
+QCheckBox::indicator, QRadioButton::indicator {{
+    width: 28px; height: 28px;
     background: {c['base']};
     {sunken}
 }}
+QRadioButton::indicator {{ border-radius: 14px; }}
 QCheckBox::indicator:checked {{ image: url({coche}); }}
+QRadioButton::indicator:checked {{ background: {c['text']}; border: 7px solid {c['base']}; }}
 QDial {{ background-color: {c['face']}; }}
-QToolTip {{ background: {c['base']}; color: {c['text']}; border: 1px solid {c['shadow']}; }}
+QToolTip {{ background: {c['base']}; color: {c['text']}; border: 1px solid {c['shadow']}; font-size: {P - 1}px; }}
 QLabel#LedOn {{
-    background: {c['led_on']}; border: 1px solid {c['led_on_b']};
-    border-radius: 5px; min-width: 10px; min-height: 10px;
+    background: {c['led_on']}; border: 2px solid {c['led_on_b']};
+    border-radius: 9px; min-width: 18px; min-height: 18px;
 }}
 QLabel#LedOff {{
-    background: {c['led_off']}; border: 1px solid {c['led_off_b']};
-    border-radius: 5px; min-width: 10px; min-height: 10px;
+    background: {c['led_off']}; border: 2px solid {c['led_off_b']};
+    border-radius: 9px; min-width: 18px; min-height: 18px;
 }}
 QStatusBar {{
     background: {c['face']};
     color: {c['text']};
     border-top: 1px solid {c['dark']};
-    font-size: 11px;
+    font-size: {P - 1}px;
+    min-height: 28px;
 }}
 QStatusBar::item {{ {sunken} }}
 """
@@ -1343,6 +1408,7 @@ class IndiServerManager:
 
     def __init__(self) -> None:
         self._process: Optional[subprocess.Popen] = None
+        self.pilotes: List[str] = []   # pilotes du serveur en marche
         self._log_fh = None
         self.diagnostic: str = ""
 
@@ -1387,15 +1453,8 @@ class IndiServerManager:
             )
             return False, "NOT_INSTALLED"
 
-        mapping = DRIVER_BINARY_MAP
-        resolved = []
-        for d in drivers:
-            clean = d.strip()
-            if not clean:
-                continue
-            binary = mapping.get(clean, clean)
-            if binary not in resolved:
-                resolved.append(binary)
+        resolved = self.resoudre(drivers)
+        self.pilotes = list(resolved)
 
         try:
             log_path = Path(f"/tmp/indiserver_{INDI_PORT}.log")
@@ -1422,6 +1481,32 @@ class IndiServerManager:
             self.diagnostic = str(exc)
             logger.error("indiserver : %s", exc)
             return False, str(exc)
+
+    @staticmethod
+    def resoudre(drivers: List[str]) -> List[str]:
+        """Noms de programmes des pilotes, sans doublon (DRIVER_BINARY_MAP appliquée)."""
+        resolved: List[str] = []
+        for d in drivers:
+            clean = (d or "").strip()
+            if not clean:
+                continue
+            binary = DRIVER_BINARY_MAP.get(clean, clean)
+            if binary not in resolved:
+                resolved.append(binary)
+        return resolved
+
+    def en_marche(self) -> bool:
+        """Vrai si le serveur INDI lancé par l'appli tourne encore."""
+        return self._process is not None and self._process.poll() is None
+
+    @staticmethod
+    def port_occupe(host: str = INDI_HOST, port: int = INDI_PORT) -> bool:
+        """Vrai si un serveur INDI répond déjà sur ce port (lancé par l'appli ou par un autre, Ekos…)."""
+        try:
+            with socket.create_connection((host, port), timeout=0.5):
+                return True
+        except OSError:
+            return False
 
     def stop(self) -> None:
         if self._process is not None:
