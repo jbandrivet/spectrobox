@@ -716,8 +716,8 @@ class SpectroBox(QMainWindow):
 
     def _install_tooltips(self) -> None:
         """Rend découvrables les raccourcis et le rôle des commandes clés."""
-        self.btn_go.setToolTip("Simulation : GoTo, centrage et guidage. Matériel réel : GoTo seulement, "
-                               "jusqu'à l'arrivée de la monture (les caméras ne sont pas encore lues) (Ctrl+G)")
+        self.btn_go.setToolTip("GoTo, reconnaissance du champ, étoile mise sur la fente, guidage et poses du "
+                               "spectre. Sans caméra de guidage : GoTo seulement (Ctrl+G)")
         self.btn_stop.setToolTip("Arrêter séquence, guidage et autofocus (Échap)")
         self.btn_af.setToolTip("Autofocus par balayage + fit parabolique (Ctrl+F)")
         self.btn_mode.setToolTip(

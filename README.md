@@ -26,7 +26,7 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 > [!WARNING]
 > **Pas encore essayé sous le ciel.** Depuis la version 1.3.0, en « Matériel réel », l'appli lit les images des caméras : GoTo puis reconnaissance du champ, recherche de la fente, étalonnage du guidage, étoile mise sur la fente et gardée dessus, poses du spectre, photos et photométrie. Tout cela a été essayé avec un simulateur INDI (une monture et deux caméras), pas encore avec une vraie caméra sur le ciel.
 >
-> L'étalonnage du guidage se fait une fois, sur une étoile loin de la fente, puis il est gardé (bouton **Refaire** dans GUIDAGE). La monture n'est synchronisée que si la reconnaissance du champ a réussi et que l'écart fait moins de 10°. Une monture parquée doit d'abord être déparquée (bouton **Déparquer**). Le bouton **ARRÊT** arrête la monture et les poses en cours.
+> L'étalonnage du guidage se fait une fois, sur une étoile loin de la fente, puis il est gardé (bouton **Refaire** dans GUIDAGE). La monture n'est synchronisée que si la reconnaissance du champ a réussi et que l'écart fait moins de 10°. Une monture parquée doit d'abord être déparquée (bouton **Déparquer**). Avant chaque GoTo, la monture est mise à l'heure de la Pi, si cette heure a été vérifiée par Internet. Le bouton **ARRÊT** arrête la monture et les poses en cours.
 >
 > Les lampes de calibration ne sont pas encore reliées aux pilotes Shelyak.
 >

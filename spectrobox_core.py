@@ -66,7 +66,7 @@ import warnings
 import zlib
 from collections import OrderedDict, deque
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
@@ -778,6 +778,17 @@ def _decoder_blob(texte_b64: str, fmt: str) -> Tuple[np.ndarray, Dict]:
     return decode_fits(raw)
 
 
+def horloge_verifiee() -> bool:
+    """Vrai si l'heure du système a été vérifiée par Internet (NTP). La Pi n'a pas d'horloge
+    à pile : sans Internet, elle repart à l'heure de son dernier arrêt."""
+    try:
+        r = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                           capture_output=True, text=True, timeout=3)
+        return r.stdout.strip() == "yes"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def j2000_vers_date(ra_h: float, dec_deg: float, quand: Optional[float] = None) -> Tuple[float, float]:
     """Précession J2000 -> équinoxe du jour (les montures INDI travaillent « à la date »)."""
     from astropy.coordinates import FK5
@@ -1068,15 +1079,26 @@ class MasterIndiClient:
         """
         debut = time.time()
         vu_busy = False
+        alerte_depuis: Optional[float] = None
         while True:
             if not should_continue():
                 return "arret"
             etats = [self.mount_coords.get(d, ("Idle", 0.0, 0.0))[0] for d in devices]
             if any(e == "Alert" for e in etats):
-                return "alerte"
-            if any(e == "Busy" for e in etats):
+                # Une alerte peut être passagère : le pilote OnStep la met quand une lecture de
+                # position rate pendant le trajet, puis repart au tour suivant. Refus seulement si
+                # elle dure ; sinon on continue, et la position d'arrivée est vérifiée ensuite.
+                if alerte_depuis is None:
+                    alerte_depuis = time.time()
+                    msg = " ".join(filter(None, (self.driver_message(d, 5.0) for d in devices)))
+                    logger.info("Alerte du pilote pendant le GoTo%s : on attend la suite",
+                                f" ({msg})" if msg else "")
+                elif time.time() - alerte_depuis > self.ALERTE_GOTO_DUREE_S:
+                    return "alerte"
+            elif any(e == "Busy" for e in etats):
                 vu_busy = True
-            elif vu_busy or time.time() - debut > 3.0:
+                alerte_depuis = None
+            elif vu_busy or alerte_depuis is not None or time.time() - debut > 3.0:
                 return "ok"
             if time.time() - debut > timeout_s:
                 return "delai"
@@ -1101,6 +1123,18 @@ class MasterIndiClient:
             f'<newSwitchVector device="{device}" name="{prop}">'
             f'<oneSwitch name="{element}">{val_str}</oneSwitch>'
             f'</newSwitchVector>'
+        )
+
+    def set_time_utc(self, device: str) -> None:
+        """Met la monture à l'heure du système (TIME_UTC : heure UTC + décalage local en heures)."""
+        maintenant = datetime.now(timezone.utc)
+        decalage = (datetime.now().astimezone().utcoffset() or timedelta()).total_seconds() / 3600
+        self.prop_states[(device, "TIME_UTC")] = "Busy"
+        self._send(
+            f'<newTextVector device="{_xml_attr(device)}" name="TIME_UTC">'
+            f'<oneText name="UTC">{maintenant.strftime("%Y-%m-%dT%H:%M:%S")}</oneText>'
+            f'<oneText name="OFFSET">{decalage:.2f}</oneText>'
+            f'</newTextVector>'
         )
 
     def park(self, device: str, parquer: bool) -> None:
@@ -1262,6 +1296,7 @@ class MasterIndiClient:
 
     # --- Impulsions de guidage ------------------------------------------------
 
+    ALERTE_GOTO_DUREE_S = 5.0   # alerte du pilote plus longue que ça pendant un GoTo = refus
     MAX_PULSE_MS = 5000.0
 
     def pulse(self, device: str, ns_ms: float, we_ms: float) -> float:
@@ -3462,6 +3497,7 @@ class SequenceWorker(QThread):
                               "(bouton Déparquer), puis relancer.")
             self.finished_sig.emit(False)
             return
+        self._regler_heure_montures(mounts)
         try:
             ra_now, dec_now = j2000_vers_date(ra_h, dec_deg)
         except Exception as exc:
@@ -3552,6 +3588,26 @@ class SequenceWorker(QThread):
         self.progress_sig.emit(100)
         self.ready_guide_sig.emit(img.copy() if img is not None else np.zeros((10, 10), np.float32))
         self.finished_sig.emit(True)
+
+    def _regler_heure_montures(self, mounts: List[str]) -> None:
+        """La monture calcule le ciel avec sa propre horloge : une heure fausse = GoTo à côté.
+        On lui donne l'heure de la Pi, seulement si celle-ci a été vérifiée par Internet."""
+        avec_heure = [m for m in mounts if self._client.has_property(m, "TIME_UTC")]
+        if not avec_heure:
+            return
+        if not horloge_verifiee():
+            self.log_sig.emit(" Heure de la Pi non vérifiée par Internet : l'heure de la monture n'est pas "
+                              "réglée par l'appli. Si le GoTo pointe à côté, vérifier l'heure de la monture.")
+            return
+        for m in avec_heure:
+            self._client.set_time_utc(m)
+        for m in avec_heure:
+            fin = self._client.wait_idle(m, "TIME_UTC", self._should_continue, 10)
+            if fin == "ok":
+                self.log_sig.emit(f" {m} mise à l'heure de la Pi")
+            elif fin != "arret":
+                msg = self._client.driver_message(m, 10)
+                self.log_sig.emit(f" {m} : mise à l'heure refusée ou sans réponse" + (f" ({msg})" if msg else ""))
 
     def _goto_et_attente(self, mounts: List[str], ra_now: float, dec_now: float) -> bool:
         """GoTo de toutes les montures, attente, contrôle de la position. False si échec (déjà signalé)."""
