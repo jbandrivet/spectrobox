@@ -315,7 +315,8 @@ class BarreProgression(QProgressBar):
         self.setTextVisible(False)   # le texte est dessiné ici, en deux couleurs
 
     def _texte(self) -> str:
-        mini, maxi, val = self.minimum(), self.maximum(), self.value()
+        mini, maxi = self.minimum(), self.maximum()
+        val = max(mini, self.value())      # -1 = barre remise à zéro, jamais lancée
         pct = 0 if maxi <= mini else round(100 * (val - mini) / (maxi - mini))
         return self.format().replace("%p", str(pct)).replace("%v", str(val)).replace("%m", str(maxi))
 
@@ -327,7 +328,7 @@ class BarreProgression(QProgressBar):
         from PyQt6.QtGui import QPainter, QPalette
         r = self.contentsRect().adjusted(2, 2, -2, -2)
         mini, maxi = self.minimum(), self.maximum()
-        part = 0.0 if maxi <= mini else (self.value() - mini) / (maxi - mini)
+        part = 0.0 if maxi <= mini else (max(mini, self.value()) - mini) / (maxi - mini)
         rempli = r.adjusted(0, 0, -int(r.width() * (1 - max(0.0, min(1.0, part)))), 0)
         p = QPainter(self)
         f = p.font(); f.setBold(True); p.setFont(f)
@@ -593,11 +594,14 @@ class AddDeviceDialog(QDialog):
         row.addWidget(self.btn_cancel)
         lay.addLayout(row)
 
+NOMS_DISCIPLINE = {"spectro": "Spectro", "astrophoto": "Astrophoto", "photometry": "Photométrie"}
+
+
 class AstroModeSelectorDialog(QDialog):
     def __init__(self, parent=None, last_mode: Optional[str] = None):
         super().__init__(parent)
         self._last_mode = last_mode
-        self.setWindowTitle("AstroBox - Mode de démarrage")
+        self.setWindowTitle("AstroBox - Que voulez-vous faire ?")
         self.setModal(True)
         self.setMinimumSize(620, 460)
         # Thème appliqué globalement via QApplication.setStyleSheet (Windows 95 gris ou rouge)
@@ -612,23 +616,28 @@ class AstroModeSelectorDialog(QDialog):
         lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(lbl_title)
 
-        lbl_sub = QLabel("Sélectionnez votre discipline d'observation :")
+        lbl_sub = QLabel("Que voulez-vous faire cette nuit ?")
         lbl_sub.setStyleSheet("font-size: 17px; font-weight: bold;")
         lbl_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(lbl_sub)
         
-        self.btn_astrophoto = QPushButton("Astrophotographie Classique (Imagerie)")
+        self.btn_astrophoto = QPushButton("Astrophoto (photos du ciel)")
         self.btn_astrophoto.setStyleSheet("padding: 16px; font-size: 18px; font-weight: bold;")
         
-        self.btn_spectro = QPushButton("Science - Spectroscopie (Alpy / Shelyak / Lisa)")
+        self.btn_spectro = QPushButton("Spectro (spectres, avec la fente)")
         self.btn_spectro.setStyleSheet("padding: 16px; font-size: 18px; font-weight: bold;")
         
-        self.btn_photometry = QPushButton("Science - Photométrie (Exoplanètes / Transit)")
+        self.btn_photometry = QPushButton("Photométrie (exoplanètes, étoiles variables)")
         self.btn_photometry.setStyleSheet("padding: 16px; font-size: 18px; font-weight: bold;")
         
-        lay.addWidget(self.btn_astrophoto)
         lay.addWidget(self.btn_spectro)
+        lay.addWidget(self.btn_astrophoto)
         lay.addWidget(self.btn_photometry)
+        btn_annuler = QPushButton("Annuler")
+        btn_annuler.setMinimumHeight(56)
+        btn_annuler.clicked.connect(self.reject)
+        lay.addStretch(1)
+        lay.addWidget(btn_annuler)
         
         self.selected_mode = None
         self.btn_astrophoto.clicked.connect(lambda: self._select("astrophoto"))
@@ -643,7 +652,7 @@ class AstroModeSelectorDialog(QDialog):
         }
         btn_last = buttons.get(self._last_mode or "")
         if btn_last is not None:
-            btn_last.setText(btn_last.text() + "   (dernier utilisé)")
+            btn_last.setText(btn_last.text() + "   (en cours)")
             btn_last.setFocus()
             btn_last.setDefault(True)
 
@@ -865,6 +874,9 @@ class SpectroBox(QMainWindow):
         self.lbl_slit = QLabel("Fente: —")
         for w in (self.lbl_rms, self.lbl_fwhm, self.lbl_pid, self.lbl_slit):
             w.setObjectName("TelemetryPill")
+        if self.obs_mode != "spectro":
+            self.lbl_pid.setVisible(False)
+            self.lbl_slit.setVisible(False)
 
         # Construire le panneau gauche d'abord (initialise self.btn_mode, self.devices, etc.)
         self.left_dock = self._build_left_panel()
@@ -904,6 +916,11 @@ class SpectroBox(QMainWindow):
         self._linux_worker = None
         self._linux_paquets: list = []
 
+        # Discipline : spectro, astrophoto ou photométrie (l'appli redémarre dans la nouvelle)
+        self.btn_discipline = QPushButton(NOMS_DISCIPLINE.get(self.obs_mode, "Spectro"))
+        self.btn_discipline.setToolTip("Changer de discipline : spectro, astrophoto ou photométrie")
+        self.btn_discipline.clicked.connect(self._changer_discipline)
+
         # Boutons système
         self.btn_reboot = QPushButton("Redémarrer")
         self.btn_reboot.clicked.connect(self._confirm_reboot)
@@ -919,6 +936,7 @@ class SpectroBox(QMainWindow):
         top_bar.addWidget(self.lbl_slit)
         top_bar.addWidget(self.lbl_pid)
         top_bar.addStretch()
+        top_bar.addWidget(self.btn_discipline)
         top_bar.addWidget(self.btn_mode)
         top_bar.addWidget(self.btn_theme)
         top_bar.addWidget(self.btn_maj)
@@ -1090,6 +1108,7 @@ class SpectroBox(QMainWindow):
         lbl_stk.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(lbl_stk)
         lay.addWidget(self.spin_stack)
+        self._rail_spectro = [lbl_cam, lbl_exp, self.spin_pose, lbl_stk, self.spin_stack]
 
         lay.addSpacing(4)
 
@@ -1130,6 +1149,10 @@ class SpectroBox(QMainWindow):
         btn_quick_cal.clicked.connect(self._open_calibration)
         btn_quick_cal.setMinimumHeight(56)
         lay.addWidget(btn_quick_cal)
+        self._rail_spectro += [btn_quick_slit, btn_quick_cal]
+        if self.obs_mode != "spectro":
+            for w_ in self._rail_spectro:
+                w_.setVisible(False)
 
         return rail
 
@@ -2621,7 +2644,7 @@ class SpectroBox(QMainWindow):
         self._on_dome_params_changed()
 
     def _save_settings(self) -> None:
-        self.settings.setValue("obs_mode", self.obs_mode)
+        self.settings.setValue("obs_mode", getattr(self, "_discipline_suivante", "") or self.obs_mode)
         prefix = self.obs_mode
         for role, d in self.devices.items():
             self.settings.setValue(f"dev_active/{prefix}/{role}", d["active"].isChecked())
@@ -3045,8 +3068,37 @@ class SpectroBox(QMainWindow):
         if rep == QMessageBox.StandardButton.Yes:
             self._redemarrer_systeme()
 
-    def _redemarrer_appli(self) -> None:
+    def _changer_discipline(self) -> None:
+        occupe = any(t is not None and t.isRunning() for t in (self.sequence, self.guider))
+        occupe = occupe or any(getattr(self, n, None) is not None and getattr(self, n).isActive()
+                               for n in ("ap_sequence_timer", "photo_sequence_timer"))
+        if occupe:
+            QMessageBox.information(self, "Changer de discipline",
+                                    "Une séquence ou des poses sont en cours : appuyer d'abord sur ARRÊT.")
+            return
+        dlg = AstroModeSelectorDialog(self, last_mode=self.obs_mode)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.selected_mode:
+            return
+        nouveau = dlg.selected_mode
+        if nouveau == self.obs_mode:
+            return
+        self._save_settings()
+        # Première fois dans cette discipline : on reprend le matériel déjà réglé (même télescope)
+        if self.settings.value(f"dev_driver/{nouveau}/MONTURE") is None:
+            for role, _defaut in self.DEVICE_ROLES:
+                if role == "SPECTRO":
+                    continue
+                for cle in ("dev_active", "dev_driver", "dev_device"):
+                    v = self.settings.value(f"{cle}/{self.obs_mode}/{role}")
+                    if v is not None:
+                        self.settings.setValue(f"{cle}/{nouveau}/{role}", v)
+        self._log(f" Passage en {NOMS_DISCIPLINE.get(nouveau, nouveau)} : l'appli redémarre")
+        self._redemarrer_appli(discipline=nouveau)
+
+    def _redemarrer_appli(self, discipline: str = "") -> None:
         """Relance l'appli sur place. os.execv saute les fonctions atexit : on les appelle ici."""
+        if discipline:
+            self._discipline_suivante = discipline
         self._save_settings()
         self.settings.sync()
         self.stop_all()
@@ -3343,7 +3395,8 @@ class SpectroBox(QMainWindow):
             role_astrometrie=self._role_astrometrie(),
             camera_astrometrie=self._device_actif(self._role_astrometrie()),
             exposition_astrometrie_s=max(2.0, 2 * self.spin_guide_exp.value()),
-            camera_guidage=self._device_actif("GUIDE"),
+            camera_guidage=self._device_actif("GUIDE") if self.obs_mode == "spectro" else "",
+            guidage_fente=self.obs_mode == "spectro",
         )
         self.sequence = SequenceWorker(params, self.client)
         self.sequence.log_sig.connect(self._log)
@@ -3373,12 +3426,26 @@ class SpectroBox(QMainWindow):
         return d is not None and d["active"].isChecked()
 
     def _role_astrometrie(self) -> str:
-        """Le viseur est facultatif : sans lui, l'astrométrie se fait sur la caméra de guidage."""
-        return "VISEUR" if self._viseur_actif() else "GUIDE"
+        """Le viseur est facultatif : sans lui, l'astrométrie se fait sur la caméra de guidage,
+        et en astrophoto / photométrie sans caméra de guidage, sur la caméra principale."""
+        if self._viseur_actif():
+            return "VISEUR"
+        if self.obs_mode != "spectro":
+            d_g, d_s = self.devices.get("GUIDE"), self.devices.get("SCIENCE")
+            if (d_g is None or not d_g["active"].isChecked()) and d_s is not None and d_s["active"].isChecked():
+                return "SCIENCE"
+        return "GUIDE"
 
     def _show_finder_image(self, img_hw: np.ndarray) -> None:
         """Affiche une image (H, W) d'astrométrie : dans le viseur, ou dans l'onglet Autoguidage sans viseur."""
         self.latest_finder_img = img_hw.copy()
+        if self._role_astrometrie() == "SCIENCE":
+            vue = self.view_sci_ap if self.obs_mode == "astrophoto" else self.view_sci_photo
+            vue.setImage(img_hw, autoRange=False, autoLevels=False,
+                         levels=(np.percentile(img_hw, 1), np.percentile(img_hw, 99.5)),
+                         axes={"x": 1, "y": 0})
+            self.tabs.setCurrentIndex(2)
+            return
         if not self._viseur_actif():
             self.view_guide.setImage(
                 img_hw, autoRange=False, autoLevels=False,

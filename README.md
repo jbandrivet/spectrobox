@@ -8,7 +8,7 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 
 ## Ce qu'elle fait
 
-- **Trois modes** : spectroscopie, astrophotographie, photométrie (exoplanètes, transits).
+- **Trois disciplines** : spectro, astrophoto, photométrie (exoplanètes, étoiles variables). Bouton dans le bandeau du haut pour en changer : l'appli redémarre dans la discipline choisie et la garde. En astrophoto et en photométrie, LANCER pointe l'objet et le met au centre du champ (avec la caméra principale s'il n'y a ni viseur ni caméra de guidage), sans fente ni guidage.
 - **Matériel par INDI** : monture, caméra du viseur, caméra de guidage, caméra du spectre, focuseur, dôme. Les caméras ZWO sont reconnues par leur nom de modèle. Le serveur INDI démarre tout seul : il suffit d'appuyer sur **CONNECTER**.
 - **Écran tactile** : gros boutons, listes à lignes hautes, champs à chiffres avec des boutons − et + pour le doigt. LANCER en vert et ARRÊT en rouge (tout en rouge la nuit).
 - **Viseur facultatif** : sans caméra de viseur (case VISEUR décochée dans l'onglet Matériel), la reconnaissance du champ et la détection de la fente se font sur la caméra de guidage.

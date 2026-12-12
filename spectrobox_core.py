@@ -730,6 +730,9 @@ class DeviceConfig:
     driver_name: str
 
 
+NOMS_ROLE_ASTROMETRIE = {"VISEUR": "du viseur", "GUIDE": "de guidage", "SCIENCE": "principale"}
+
+
 @dataclass
 class SequenceParams:
     """Paramètres d'une séquence GOTO + guidage + pose."""
@@ -745,6 +748,9 @@ class SequenceParams:
     exposition_astrometrie_s: float = 3.0
     camera_guidage: str = ""
     tolerance_arcmin: float = 2.0
+    # Spectro : après le pointage, l'étoile est mise sur la fente et guidée.
+    # Astrophoto / photométrie : on s'arrête quand l'objet est au centre du champ.
+    guidage_fente: bool = True
 
     @property
     def ra_degrees(self) -> float:
@@ -3623,11 +3629,11 @@ class SequenceWorker(QThread):
 
         cam = self._p.camera_astrometrie
         if not cam:
-            self.log_sig.emit(" Pas de caméra d'astrométrie (ni VISEUR ni GUIDE active) : séquence arrêtée après le GoTo")
+            self.log_sig.emit(" Pas de caméra active pour reconnaître le champ : séquence arrêtée après le GoTo")
             self.progress_sig.emit(100)
             self.finished_sig.emit(True)
             return
-        nom_role = "du viseur" if self._p.role_astrometrie == "VISEUR" else "de guidage"
+        nom_role = NOMS_ROLE_ASTROMETRIE.get(self._p.role_astrometrie, "de guidage")
         img = None
         for essai in range(2):
             self.log_sig.emit(f" Image de la caméra {nom_role} ({cam}, {self._p.exposition_astrometrie_s:g} s)…")
@@ -3645,7 +3651,9 @@ class SequenceWorker(QThread):
             img = res[0]
             self.finder_sig.emit(img.copy())
             if not (HAS_ASTROMETRY or HAS_TWIRL):
-                self.log_sig.emit(" Astrométrie non installée : le guidage prendra l'étoile la plus brillante près de la fente")
+                self.log_sig.emit(" Astrométrie non installée : " + (
+                    "le guidage prendra l'étoile la plus brillante près de la fente" if self._p.guidage_fente
+                    else "pas de recentrage, l'objet est là où la monture a pointé"))
                 break
             self.log_sig.emit(" Astrométrie sur l'image…")
             # Recherche autour de la position visée seulement : on sait où la monture pointe,
@@ -3658,8 +3666,9 @@ class SequenceWorker(QThread):
                 self.finished_sig.emit(False)
                 return
             if not sol:
-                self.log_sig.emit(" Astrométrie impossible sur cette image : le guidage prendra l'étoile "
-                                  "la plus brillante près de la fente")
+                self.log_sig.emit(" Astrométrie impossible sur cette image : " + (
+                    "le guidage prendra l'étoile la plus brillante près de la fente" if self._p.guidage_fente
+                    else "pas de recentrage, l'objet est là où la monture a pointé"))
                 break
             centre_ra_h, centre_dec = sol["RA"] / 15.0, sol["Dec"]
             ecart = _ecart_degres(centre_ra_h, centre_dec, ra_h, dec_deg)
@@ -3694,6 +3703,11 @@ class SequenceWorker(QThread):
             if not self._goto_et_attente(mounts, ra_now, dec_now):
                 return
 
+        if not self._p.guidage_fente:
+            self.log_sig.emit(" Pointage terminé : prêt pour les photos")
+            self.progress_sig.emit(100)
+            self.finished_sig.emit(True)
+            return
         if not self._p.camera_guidage:
             self.log_sig.emit(" Pas de caméra de guidage active : séquence arrêtée après le pointage")
             self.progress_sig.emit(100)
@@ -3820,7 +3834,7 @@ class SequenceWorker(QThread):
         self._sleep(800)
 
         # 5) Plate solving + centrage itératif ----------------------------
-        nom_role = "du viseur" if self._p.role_astrometrie == "VISEUR" else "de guidage"
+        nom_role = NOMS_ROLE_ASTROMETRIE.get(self._p.role_astrometrie, "de guidage")
         camera = f" ({self._p.camera_astrometrie})" if self._p.camera_astrometrie else ""
         self.log_sig.emit(f" Plate-solving + centrage astrométrique sur la caméra {nom_role}{camera}…")
         offset_x, offset_y = point_err_x, point_err_y
@@ -3873,6 +3887,11 @@ class SequenceWorker(QThread):
         self.finder_sig.emit(self._add_slit_if_simu(final_img).copy())
         self.progress_sig.emit(95)
 
+        if not self._p.guidage_fente:
+            self.log_sig.emit(" Pointage terminé : prêt pour les photos")
+            self.progress_sig.emit(100)
+            self.finished_sig.emit(True)
+            return
         self.log_sig.emit(" Séquence terminée — guidage prêt")
         self.progress_sig.emit(100)
         self._sleep(300)

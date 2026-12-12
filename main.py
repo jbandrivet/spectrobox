@@ -141,8 +141,11 @@ def main() -> int:
     app.setStyleSheet(get_theme_qss(saved_theme))
 
     try:
-        # Démarrage direct en mode Spectroscopie
-        window = SpectroBox("spectro")
+        # Démarrage dans la dernière discipline choisie (spectro au premier démarrage)
+        discipline = str(QSettings(APP_NAME, f"V{APP_VERSION}").value("obs_mode", "spectro"))
+        if discipline not in ("spectro", "astrophoto", "photometry"):
+            discipline = "spectro"
+        window = SpectroBox(discipline)
         window.show_full_screen()
         if DRAPEAU.exists():
             # 30 s sans plantage : la nouvelle version est gardée
