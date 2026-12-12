@@ -1036,6 +1036,13 @@ class SpectroBox(QMainWindow):
         self.tabs.addTab(self._build_tab_dome(), "Dôme")
         self.tabs.addTab(self._build_tab_spectro(), "Spectro")
         center_col.addWidget(self.tabs)
+        # Message à la place des onglets quand aucun appareil à images n'est coché
+        self.lbl_centre_vide = QLabel()
+        self.lbl_centre_vide.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_centre_vide.setWordWrap(True)
+        self.lbl_centre_vide.setStyleSheet("font-size: 22px; font-weight: bold;")
+        self.lbl_centre_vide.setVisible(False)
+        center_col.addWidget(self.lbl_centre_vide, 1)
         body_layout.addLayout(center_col, 1)
 
         # Rail vertical droit (contrôles d'acquisition)
@@ -4428,6 +4435,19 @@ class SpectroBox(QMainWindow):
             and spectro_dev["active"].isChecked()
         )
         
+        # Aucun onglet à montrer : dire pourquoi au lieu d'un grand vide
+        aucun = not any(self.tabs.isTabVisible(i) for i in range(self.tabs.count()))
+        self.tabs.setVisible(not aucun)
+        if hasattr(self, "lbl_centre_vide"):
+            if self.obs_mode == "spectro":
+                quoi = ("la caméra de guidage (ligne GUIDE) et la caméra du spectre (ligne SCIENCE)")
+            else:
+                quoi = "la caméra qui prend les photos (ligne SCIENCE)"
+            self.lbl_centre_vide.setText(
+                "Aucune caméra cochée : rien à afficher ici.\n\n"
+                f"Onglet Matériel : cocher {quoi}, puis toucher CONNECTER.")
+            self.lbl_centre_vide.setVisible(aucun)
+
         # Personnalisation de l'onglet Science
         if self.obs_mode == "astrophoto":
             self.tabs.setTabText(2, "IMAGEUR")
