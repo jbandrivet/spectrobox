@@ -861,7 +861,7 @@ class SpectroBox(QMainWindow):
         # Indicateurs de télémétrie (barre supérieure)
         self.lbl_rms = QLabel("RMS: —")
         self.lbl_fwhm = QLabel("FWHM: —")
-        self.lbl_pid = QLabel("PID: —")
+        self.lbl_pid = QLabel("Réaction : —")
         self.lbl_slit = QLabel("Fente: —")
         for w in (self.lbl_rms, self.lbl_fwhm, self.lbl_pid, self.lbl_slit):
             w.setObjectName("TelemetryPill")
@@ -1432,27 +1432,28 @@ class SpectroBox(QMainWindow):
         box = QGroupBox("4. GUIDAGE")
         grid = QGridLayout(box)
 
-        self.sp_kp = QDoubleSpinBox()
-        self.sp_kp.setRange(0, 2); self.sp_kp.setSingleStep(0.05)
-        self.sp_kp.setValue(self.pid_config.kp)
-        self.sp_ki = QDoubleSpinBox()
-        self.sp_ki.setRange(0, 1); self.sp_ki.setSingleStep(0.01)
-        self.sp_ki.setValue(self.pid_config.ki)
-        self.sp_kd = QDoubleSpinBox()
-        self.sp_kd.setRange(0, 1); self.sp_kd.setSingleStep(0.01)
-        self.sp_kd.setValue(self.pid_config.kd)
-        for col, (lbl, sp) in enumerate(
-            [("Kp", self.sp_kp), ("Ki", self.sp_ki), ("Kd", self.sp_kd)]
-        ):
-            grid.addWidget(QLabel(lbl), 0, col)
-            grid.addWidget(sp, 1, col)
+        # Réaction du guidage : trois choix en mots simples au lieu de Kp / Ki / Kd
+        grid.addWidget(QLabel("Réaction :"), 0, 0)
+        self.grp_reaction = QButtonGroup(self)
+        self.grp_reaction.setExclusive(True)
+        self.btn_reaction: Dict[str, QPushButton] = {}
+        for col, (cle, r) in enumerate(REACTIONS_GUIDAGE.items()):
+            b = QPushButton(str(r["titre"]))
+            b.setObjectName("BoutonChoix")   # le choix en cours est surligné
+            b.setCheckable(True)
+            b.setToolTip(str(r["aide"]))
+            self.grp_reaction.addButton(b)
+            self.btn_reaction[cle] = b
+            grid.addWidget(b, 1, col)
+            b.clicked.connect(lambda _c=False, cle=cle: self._choisir_reaction(cle))
+        self.lbl_reaction = QLabel("")
+        self.lbl_reaction.setWordWrap(True)
+        grid.addWidget(self.lbl_reaction, 2, 0, 1, 3)
+        self.reaction_guidage = "normale"
+        self.btn_reaction["normale"].setChecked(True)
+        self.lbl_reaction.setText(str(REACTIONS_GUIDAGE["normale"]["aide"]))
 
-        for sp in (self.sp_kp, self.sp_ki, self.sp_kd):
-            sp.valueChanged.connect(self._sync_pid)
-            sp.setToolTip("Réglage du guidage simulé (en matériel réel, le guidage sur la fente "
-                          "se règle seul par l'étalonnage)")
-
-        grid.addWidget(QLabel("Pose guidage :"), 2, 0)
+        grid.addWidget(QLabel("Pose guidage :"), 3, 0)
         self.spin_guide_exp = QDoubleSpinBox()
         self.spin_guide_exp.setRange(0.1, 15.0)
         self.spin_guide_exp.setSingleStep(0.5)
@@ -1460,14 +1461,14 @@ class SpectroBox(QMainWindow):
         self.spin_guide_exp.setValue(1.0)
         self.spin_guide_exp.setSuffix(" s")
         self.spin_guide_exp.setToolTip("Durée des poses de la caméra de guidage (matériel réel)")
-        grid.addWidget(self.spin_guide_exp, 2, 1, 1, 2)
+        grid.addWidget(self.spin_guide_exp, 3, 1, 1, 2)
         self.lbl_etalonnage = QLabel("Étalonnage : pas encore fait")
-        grid.addWidget(self.lbl_etalonnage, 3, 0, 1, 2)
+        grid.addWidget(self.lbl_etalonnage, 4, 0, 1, 2)
         self.btn_etalonnage = QPushButton("Refaire")
         self.btn_etalonnage.setToolTip("Oublier l'étalonnage du guidage : il sera refait au prochain guidage "
                                        "(après avoir tourné une caméra ou changé de monture)")
         self.btn_etalonnage.clicked.connect(self._oublier_etalonnage)
-        grid.addWidget(self.btn_etalonnage, 3, 2)
+        grid.addWidget(self.btn_etalonnage, 4, 2)
         return box
 
     def _group_logs(self) -> QGroupBox:
@@ -2548,14 +2549,19 @@ class SpectroBox(QMainWindow):
         self.ra_spin.setValue(ra_deg / 15.0)
         self.dec_spin.setValue(dec_deg)
 
-    def _sync_pid(self) -> None:
-        self.pid_config = PIDConfig(
-            kp=self.sp_kp.value(),
-            ki=self.sp_ki.value(),
-            kd=self.sp_kd.value(),
-        )
+    def _choisir_reaction(self, cle: str) -> None:
+        if cle not in REACTIONS_GUIDAGE:
+            cle = "normale"
+        self.reaction_guidage = cle
+        self.btn_reaction[cle].setChecked(True)
+        self.lbl_reaction.setText(str(REACTIONS_GUIDAGE[cle]["aide"]))
+        self.pid_config = pid_de_reaction(cle)
         if self.guider is not None:
-            self.guider.update_pid(self.pid_config)
+            if hasattr(self.guider, "regler_reaction"):
+                self.guider.regler_reaction(cle)
+            elif hasattr(self.guider, "update_pid"):
+                self.guider.update_pid(self.pid_config)
+            self.lbl_pid.setText(f"Réaction : {REACTIONS_GUIDAGE[cle]['titre']}")
 
     # =======================================================================
     # PERSISTANCE
@@ -2600,10 +2606,7 @@ class SpectroBox(QMainWindow):
             except (ValueError, TypeError):
                 pass
 
-        _restore(self.sp_kp, "pid/kp", float)
-        _restore(self.sp_ki, "pid/ki", float)
-        _restore(self.sp_kd, "pid/kd", float)
-        self._sync_pid()
+        self._choisir_reaction(str(self.settings.value("guide/reaction", "normale")))
         _restore(self.spin_pose, "seq/pose_s", int)
         _restore(self.spin_stack, "seq/stack", int)
         _restore(self.spin_guide_exp, "guide/pose_s", float)
@@ -2625,9 +2628,7 @@ class SpectroBox(QMainWindow):
             self.settings.setValue(f"dev_driver/{prefix}/{role}", self._combo_driver_binary(d["driver"]))
             self.settings.setValue(f"dev_device/{prefix}/{role}", d["device"].currentText())
         self.settings.setValue("focus/pos", self.spin_focus.value())
-        self.settings.setValue("pid/kp", self.sp_kp.value())
-        self.settings.setValue("pid/ki", self.sp_ki.value())
-        self.settings.setValue("pid/kd", self.sp_kd.value())
+        self.settings.setValue("guide/reaction", self.reaction_guidage)
         self.settings.setValue("seq/pose_s", self.spin_pose.value())
         self.settings.setValue("seq/stack", self.spin_stack.value())
         self.settings.setValue("guide/pose_s", self.spin_guide_exp.value())
@@ -3408,7 +3409,7 @@ class SpectroBox(QMainWindow):
         pi_hw.set_guiding(True)
         pi_hw.beep(0.2, 1)  # Un bip court pour signaler le début du guidage
         self.tabs.setCurrentIndex(1)
-        self.lbl_slit_status.setText(" Objet hors fente — centrage PID en cours…")
+        self.lbl_slit_status.setText(" Objet hors fente — mise sur la fente en cours…")
         self._set_slit_banner(False)
         h, w = nasa_img.shape
         self._slit_cx = w / 2.0
@@ -3462,6 +3463,7 @@ class SpectroBox(QMainWindow):
             etalonnage=etal,
             fente_secours=self._fente_manuelle,
             cible_px=cible,
+            reaction=self.reaction_guidage,
         )
         self.guider.update_ui.connect(self._update_guide_ui)
         self.guider.log_sig.connect(self._log)
@@ -3576,9 +3578,7 @@ class SpectroBox(QMainWindow):
             )
 
         self.lbl_rms.setText(f"RMS: {rms:.2f}px")
-        self.lbl_pid.setText(
-            f"PID: {self.pid_config.kp:.2f}/{self.pid_config.ki:.2f}/{self.pid_config.kd:.2f}"
-        )
+        self.lbl_pid.setText(f"Réaction : {REACTIONS_GUIDAGE[self.reaction_guidage]['titre']}")
 
     def _update_slit_indicator(self, cx: float, cy: float, in_slit: bool) -> None:
         self._slit_inside = in_slit
@@ -3596,7 +3596,7 @@ class SpectroBox(QMainWindow):
             self.slit_rect.setPen(pg.mkPen(color=self._col("slit_out"), width=2))
             self.slit_rect.setBrush(pg.mkBrush(*self._col("slit_out_fill")))
             if not self._spectrum_ready:
-                self.lbl_slit_status.setText(" Hors fente — centrage PID…")
+                self.lbl_slit_status.setText(" Hors fente — retour sur la fente…")
                 self._set_slit_banner(False)
 
     def _on_pose_progress(self, frames_done: int, frames_total: int) -> None:

@@ -392,6 +392,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     selection-color: {c['sel_text']};
 }}
 QLineEdit[actif="true"] {{ background: {c['sel']}; color: {c['sel_text']}; }}
+QPushButton#BoutonChoix:checked {{ background: {c['sel']}; color: {c['sel_text']}; }}
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
@@ -702,6 +703,24 @@ class PIDConfig:
     kp: float = 0.6
     ki: float = 0.05
     kd: float = 0.1
+
+
+# Réaction du guidage, en mots simples (remplace Kp/Ki/Kd à l'écran).
+# pid : guidage simulé ; travers / long : part de l'écart corrigée à chaque pose, en travers
+# et le long de la fente (matériel réel) ; seuil : écart en px en dessous duquel on ne corrige pas.
+REACTIONS_GUIDAGE: Dict[str, Dict[str, object]] = {
+    "douce":   {"titre": "Douce", "pid": (0.40, 0.02, 0.05), "travers": 0.5, "long": 0.2, "seuil": 0.25,
+                "aide": "Ciel agité ou monture souple : petites corrections, calmes."},
+    "normale": {"titre": "Normale", "pid": (0.60, 0.05, 0.10), "travers": 0.7, "long": 0.3, "seuil": 0.15,
+                "aide": "Convient à la plupart des nuits."},
+    "ferme":   {"titre": "Ferme", "pid": (0.90, 0.08, 0.15), "travers": 0.9, "long": 0.4, "seuil": 0.10,
+                "aide": "L'étoile dérive vite hors de la fente : corrections plus fortes."},
+}
+
+
+def pid_de_reaction(nom: str) -> "PIDConfig":
+    kp, ki, kd = REACTIONS_GUIDAGE.get(nom, REACTIONS_GUIDAGE["normale"])["pid"]  # type: ignore[misc]
+    return PIDConfig(kp=kp, ki=ki, kd=kd)
 
 
 @dataclass
@@ -3333,6 +3352,7 @@ class GuidageFenteWorker(QThread):
         fente_secours: Optional[Slit] = None,
         cible_px: Optional[Tuple[float, float]] = None,
         reglages: Optional[ReglagesGuidage] = None,
+        reaction: str = "",
     ) -> None:
         super().__init__()
         self._client = client
@@ -3341,6 +3361,8 @@ class GuidageFenteWorker(QThread):
         self._science = science_device
         self._reglages = reglages or ReglagesGuidage()
         self._reglages.exposure_s = max(float(exposure_s), 0.05)
+        if reaction:
+            self.regler_reaction(reaction)
         self._pose_s = max(float(pose_duration_s), 0.001)
         self._stack = max(1, int(stack_count))
         self._etalonnage = etalonnage
@@ -3351,6 +3373,15 @@ class GuidageFenteWorker(QThread):
         self._fente: Optional[Slit] = None
         self._derniere_pos: Optional[Tuple[float, float]] = None
         self._n_images = 0
+
+    def regler_reaction(self, nom: str) -> None:
+        """Douce / normale / ferme, même pendant le guidage (pris en compte à la pose suivante)."""
+        r = REACTIONS_GUIDAGE.get(nom)
+        if r is None:
+            return
+        self._reglages.aggr_across = float(r["travers"])   # type: ignore[arg-type]
+        self._reglages.aggr_along = float(r["long"])       # type: ignore[arg-type]
+        self._reglages.min_move_across = float(r["seuil"])  # type: ignore[arg-type]
 
     def stop(self) -> None:
         self._stop.set()
