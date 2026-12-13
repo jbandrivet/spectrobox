@@ -745,16 +745,43 @@ class AddDeviceDialog(QDialog):
         row.addWidget(self.btn_cancel)
         lay.addLayout(row)
 
+# Posé quand le préchauffage des planètes est fini (réussi ou non)
+PRECHAUFFAGE_FINI = threading.Event()
+
+
 def _prechauffer_planetes() -> None:
     try:
         position_planete("Saturne", 45.0, 5.0)
     except Exception as exc:
         logging.getLogger(__name__).debug("Préchauffage des planètes : %s", exc)
+    finally:
+        PRECHAUFFAGE_FINI.set()
 
 
 # Présent pendant une connexion automatique : s'il reste au démarrage suivant, la connexion
 # n'a pas abouti (redémarrage de la machine) et on ne la relance pas toute seule.
 DRAPEAU_CONNEXION_AUTO = Path.home() / ".spectrolab" / "connexion_auto_en_cours"
+
+# Connexion toute seule : seulement quand la machine a fini de démarrer. Sur la Pi 3, ouvrir le
+# port du Teensy pendant que les 4 cœurs sont à fond l'a fait redémarrer (2026-12-13) ; au repos
+# (≈ 4 % de calcul) la même connexion passe.
+CONNEXION_AUTO_CPU_MAX = 0.15       # part du calcul de la machine (tous cœurs) en dessous de laquelle elle est au calme
+CONNEXION_AUTO_CALME_S = 3          # secondes de calme d'affilée avant de connecter
+CONNEXION_AUTO_ATTENTE_MAX_S = 120  # au-delà, on connecte quand même
+
+
+def _temps_cpu() -> Optional[Tuple[int, int]]:
+    """(temps occupé, temps total) de la machine depuis son démarrage, lus dans /proc/stat.
+    None hors Linux."""
+    try:
+        with open("/proc/stat", encoding="ascii") as f:
+            v = [int(x) for x in f.readline().split()[1:]]
+    except (OSError, ValueError):
+        return None
+    if len(v) < 4:
+        return None
+    repos = v[3] + (v[4] if len(v) > 4 else 0)   # idle + iowait
+    return sum(v) - repos, sum(v)
 
 NOMS_DISCIPLINE = {"spectro": "Spectro", "astrophoto": "Astrophoto", "photometry": "Photométrie"}
 
@@ -997,6 +1024,8 @@ class SpectroBox(QMainWindow):
 
         # --- Persistance ---------------------------------------------
         self.settings = QSettings(APP_NAME, f"V{APP_VERSION}")
+        # Connexion toute seule en attente de la fin du démarrage (voir _connexion_auto)
+        self._attente_auto: Optional[QTimer] = None
 
         # --- UI ------------------------------------------------------
         self._build_ui()
@@ -1551,12 +1580,46 @@ class SpectroBox(QMainWindow):
                       "Toucher CONNECTER.", logging.WARNING)
             self.statusBar().showMessage("Connexion automatique sautée : toucher CONNECTER (onglet Matériel)")
             return
+        if self._attente_auto is not None and self._attente_auto.isActive():
+            return
+        self._log(f" Profil « {nom} » : le matériel sera connecté dès que la SpectroBox aura fini de démarrer")
+        self.statusBar().showMessage("Connexion du matériel dès la fin du démarrage…")
+        self._auto_debut = time.monotonic()
+        self._auto_calme = 0
+        self._auto_cpu = _temps_cpu()
+        self._attente_auto = QTimer(self)
+        self._attente_auto.setInterval(1000)
+        self._attente_auto.timeout.connect(self._attendre_calme_auto)
+        self._attente_auto.start()
+
+    def _attendre_calme_auto(self) -> None:
+        """Chaque seconde : connecter quand le préchauffage est fini et la machine au calme
+        depuis CONNEXION_AUTO_CALME_S secondes (au plus tard après CONNEXION_AUTO_ATTENTE_MAX_S)."""
+        if self.client.connected or self.mode() is AppMode.SIMULATION:
+            self._attente_auto.stop()
+            return
+        cpu = _temps_cpu()
+        charge = None
+        if cpu and self._auto_cpu and cpu[1] > self._auto_cpu[1]:
+            charge = (cpu[0] - self._auto_cpu[0]) / (cpu[1] - self._auto_cpu[1])
+        self._auto_cpu = cpu
+        calme = PRECHAUFFAGE_FINI.is_set() and (charge is None or charge < CONNEXION_AUTO_CPU_MAX)
+        self._auto_calme = self._auto_calme + 1 if calme else 0
+        attente = time.monotonic() - self._auto_debut
+        if self._auto_calme < CONNEXION_AUTO_CALME_S and attente < CONNEXION_AUTO_ATTENTE_MAX_S:
+            return
+        self._attente_auto.stop()
+        if self._auto_calme < CONNEXION_AUTO_CALME_S:
+            self._log(f" La SpectroBox est encore occupée après {CONNEXION_AUTO_ATTENTE_MAX_S // 60} min : "
+                      "connexion du matériel quand même", logging.WARNING)
+        nom = self._profil_actuel()
         try:
             DRAPEAU_CONNEXION_AUTO.parent.mkdir(parents=True, exist_ok=True)
             DRAPEAU_CONNEXION_AUTO.write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
         except OSError:
             pass
-        self._log(f" Profil « {nom} » : connexion toute seule de tout le matériel")
+        self._log(f" Profil « {nom} » : connexion toute seule de tout le matériel "
+                  f"(démarrage fini, {attente:.0f} s d'attente)")
         self._connect_devices()
 
     def _fin_connexion_auto(self) -> None:
@@ -3653,6 +3716,9 @@ class SpectroBox(QMainWindow):
                     subprocess.run(["sudo", "poweroff"])
 
     def _connect_devices(self) -> None:
+        # CONNECTER touché (ou profil choisi) pendant l'attente de la connexion toute seule
+        if self._attente_auto is not None:
+            self._attente_auto.stop()
         if self.mode() is AppMode.HARDWARE:
             # LANCER se rallume quand tout le matériel coché aura répondu
             self.btn_go.setEnabled(False)
