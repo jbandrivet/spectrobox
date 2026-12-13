@@ -762,9 +762,29 @@ def _prechauffer_planetes() -> None:
 # n'a pas abouti (redémarrage de la machine) et on ne la relance pas toute seule.
 DRAPEAU_CONNEXION_AUTO = Path.home() / ".spectrolab" / "connexion_auto_en_cours"
 
-# Connexion toute seule : seulement quand la machine a fini de démarrer. Sur la Pi 3, ouvrir le
-# port du Teensy pendant que les 4 cœurs sont à fond l'a fait redémarrer (2026-12-13) ; au repos
-# (≈ 4 % de calcul) la même connexion passe.
+
+def _ecrire_sur_disque(chemin: Path, texte: str) -> None:
+    """Écrit un petit fichier et attend qu'il soit vraiment sur la carte (fichier + dossier).
+    Sans ça, ext4 garde l'écriture en mémoire quelques secondes : si la Pi plante juste après
+    (ouverture du port du Teensy, 2026-12-13), le drapeau est perdu et la Pi recommence en boucle."""
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    with open(chemin, "w", encoding="utf-8") as f:
+        f.write(texte)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        dossier = os.open(chemin.parent, os.O_RDONLY)
+    except OSError:
+        return          # Windows : pas de fsync sur un dossier
+    try:
+        os.fsync(dossier)
+    finally:
+        os.close(dossier)
+
+# Connexion toute seule : seulement quand la machine a fini de démarrer (au repos ≈ 4 % de calcul
+# sur la Pi 3). Ça ne suffit pas à éviter les plantages de la Pi 3 à l'ouverture du port du Teensy
+# (2026-12-13 : ils arrivent aussi machine au calme) : c'est le drapeau, écrit sur le disque avant
+# la connexion, qui empêche la Pi de recommencer en boucle.
 CONNEXION_AUTO_CPU_MAX = 0.15       # part du calcul de la machine (tous cœurs) en dessous de laquelle elle est au calme
 CONNEXION_AUTO_CALME_S = 3          # secondes de calme d'affilée avant de connecter
 CONNEXION_AUTO_ATTENTE_MAX_S = 120  # au-delà, on connecte quand même
@@ -1615,10 +1635,9 @@ class SpectroBox(QMainWindow):
                       "connexion du matériel quand même", logging.WARNING)
         nom = self._profil_actuel()
         try:
-            DRAPEAU_CONNEXION_AUTO.parent.mkdir(parents=True, exist_ok=True)
-            DRAPEAU_CONNEXION_AUTO.write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
-        except OSError:
-            pass
+            _ecrire_sur_disque(DRAPEAU_CONNEXION_AUTO, time.strftime("%Y-%m-%d %H:%M:%S"))
+        except OSError as exc:
+            self._log(f" Drapeau de connexion automatique pas écrit : {exc}", logging.WARNING)
         self._log(f" Profil « {nom} » : connexion toute seule de tout le matériel "
                   f"(démarrage fini, {attente:.0f} s d'attente)")
         self._connect_devices()
