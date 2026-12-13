@@ -1198,7 +1198,8 @@ class SpectroBox(QMainWindow):
             "Matériel réel : nécessite un serveur INDI et des équipements connectés."
         )
         self.cb_sync_mounts.setToolTip(
-            "Envoie le GOTO et les corrections de guidage à toutes les montures actives"
+            "Cochée : le GoTo et les corrections de guidage vont à toutes les montures cochées "
+            "dans l'onglet Matériel, pas seulement à celle choisie (case visible avec 2 montures ou plus)"
         )
         self.spin_stack.setToolTip("Nombre d'images empilées (médiane) pour réduire le bruit")
         self.btn_reboot.setToolTip("Redémarrer la machine (demande confirmation)")
@@ -1802,7 +1803,7 @@ class SpectroBox(QMainWindow):
         mount_row.addWidget(QLabel("Monture :"))
         self.cb_active_mount = QComboBox()
         mount_row.addWidget(self.cb_active_mount)
-        self.cb_sync_mounts = QCheckBox("Sync toutes")
+        self.cb_sync_mounts = QCheckBox("Toutes les montures")
         mount_row.addWidget(self.cb_sync_mounts)
         lay.addLayout(mount_row)
 
@@ -3391,7 +3392,7 @@ class SpectroBox(QMainWindow):
         return cb.currentText().strip()
 
     def _selected_mounts(self) -> List[str]:
-        """Montures à piloter : celle du sélecteur, ou toutes si 'Sync toutes'."""
+        """Montures à piloter : celle du sélecteur, ou toutes si « Toutes les montures » est cochée."""
         if self.cb_sync_mounts.isChecked():
             roles = [self.cb_active_mount.itemText(i)
                      for i in range(self.cb_active_mount.count())]
@@ -4797,7 +4798,12 @@ class SpectroBox(QMainWindow):
         elif active_mounts:
             self.cb_active_mount.setCurrentIndex(0)
         self.cb_active_mount.blockSignals(False)
-        
+        # « Toutes les montures » ne sert qu'avec au moins deux montures cochées
+        plusieurs = len(active_mounts) > 1
+        self.cb_sync_mounts.setVisible(plusieurs)
+        if not plusieurs:
+            self.cb_sync_mounts.setChecked(False)
+
         active_focusers = []
         for role, d in self.devices.items():
             if d["active"].isChecked():
