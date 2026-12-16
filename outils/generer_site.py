@@ -28,8 +28,8 @@ DESCRIPTIONS = {
                      "en affichage gris ou rouge.",
     "installer.html": "Installer SpectroBox : essai sur un PC Linux, fabrication d'une carte SD complète "
                       "pour Raspberry Pi et mises à jour par Internet.",
-    "ekos.html": "Spectro Ekos : la spectroscopie de SpectroBox dans une fenêtre branchée sur KStars et Ekos, "
-                 "avec détection de la fente, guidage sur la fente et étalonnage du spectre.",
+    "ekos.html": "Spectro Ekos : la spectroscopie de SpectroBox dans une fenêtre à gros boutons branchée sur "
+                 "KStars et Ekos, démarrés tout seuls, avec guidage sur la fente et étalonnage du spectre.",
 }
 
 
@@ -252,12 +252,21 @@ EKOS = f"""<div class="panneau">
 <p>Vous pilotez déjà votre télescope avec <a href="https://kstars.kde.org/fr/">KStars et Ekos</a> sur un PC ?
 <strong>Spectro Ekos</strong> reprend la spectroscopie de SpectroBox dans une fenêtre à part, branchée sur Ekos.
 Ekos et Spectro Ekos se partagent la même monture et les mêmes caméras.</p>
+<p>Rien à lancer avant : à l'ouverture, Spectro Ekos démarre lui-même KStars et Ekos, cachés en arrière-plan,
+puis se connecte. Les boutons sont gros, comme sur l'écran tactile de SpectroBox : on s'en sert au doigt,
+avec des gants, la nuit.</p>
 <div class="vues">{figure("ekos-guidage.png", "L'étoile tenue sur la fente, avec l'écart au fil du temps")}</div>
 <p class="centre"><a class="bouton" href="{GITHUB_EKOS}">Voir le code sur GitHub</a></p>
 </div>
 <div class="panneau">
 <h2>Ce qu'il fait</h2>
 <table class="fonctions">
+<tr><td class="symbole">◆</td><td><strong>KStars et Ekos démarrés tout seuls</strong> : à l'ouverture, KStars est
+lancé caché, sans fenêtre, Ekos démarre avec le dernier profil utilisé et Spectro Ekos se connecte à ses appareils.
+S'il manque, KStars est téléchargé et installé avec Ekos et les pilotes INDI (mot de passe demandé une fois).
+Le bouton <strong>MONTRER KSTARS</strong> le met à l'écran pour créer ou changer un profil.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>De gros boutons</strong> : 44 pixels de haut, texte lisible à bout de
+bras, boutons de marche en vert et d'arrêt en rouge.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Deux caméras</strong> : une pour la fente et le guidage, une pour le
 spectre.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>La cible</strong> est cherchée dans KStars par son nom (Véga, M 57…), puis
@@ -276,9 +285,10 @@ essayer sans matériel, sans toucher à Ekos.</td></tr>
 </div>
 <div class="panneau">
 <h2>Captures d'écran</h2>
-<p>Prises avec le simulateur. Cliquez sur une image pour l'agrandir.</p>
+<p>Guidage et spectre pris avec le simulateur ; l'onglet Connexion montre une vraie monture GotoAndrivet
+(Teensy, pilote OnStep) branchée sur Ekos. Cliquez sur une image pour l'agrandir.</p>
 <div class="vues">
-{figure("ekos-connexion.png", "Connexion à Ekos et choix des appareils")}
+{figure("ekos-connexion.png", "KStars et Ekos démarrés tout seuls, cachés, et la monture connectée")}
 {figure("ekos-spectre.png", "Le spectre de Véga étalonné sur les raies de l'hydrogène")}
 </div>
 </div>
@@ -286,15 +296,17 @@ essayer sans matériel, sans toucher à Ekos.</td></tr>
 <h2>Installer</h2>
 <div class="alerte warning">
 <p class="titre-alerte">Pas encore essayé sur le ciel</p>
-<p>Spectro Ekos a seulement été essayé avec son simulateur, pas encore avec un vrai télescope.</p>
+<p>Spectro Ekos a été essayé avec son simulateur et branché sur une vraie monture, mais pas encore sous le ciel
+avec de vraies caméras.</p>
 </div>
-<p>Il faut un PC sous Linux avec KStars et Ekos, INDI (paquet <code>indi-bin</code>) et un Python 3 récent
-(essayé avec Python 3.14).</p>
+<p>Il faut un PC sous Linux et un Python 3 récent (essayé avec Python 3.14). KStars, Ekos et INDI sont installés
+par Spectro Ekos s'ils manquent : dépôt INDI sur Ubuntu, sinon paquets de la distribution, sinon Flatpak.</p>
 <pre><code>git clone {GITHUB_EKOS}.git
 cd spectro-ekos
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
 venv/bin/python main.py</code></pre>
+<p>Pour l'avoir dans le menu des applications : <code>./installer_lanceur.sh</code>.</p>
 <p>Pour essayer sans matériel : onglet <strong>Connexion</strong>, bouton <strong>Essayer avec le
 simulateur</strong>.</p>
 <p class="source">Le déroulé d'une soirée est dans le <a href="{GITHUB_EKOS}#readme">README sur GitHub</a>.</p>
