@@ -346,7 +346,8 @@ l'étalonnage se fait sur la lampe.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Réponse de l'instrument</strong> tirée d'une étoile de référence, et
 correction héliocentrique calculée.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Combiner</strong> : plusieurs spectres dans des cases de couleur (autre nuit,
-autre réglage du réseau), chacun avec son poids, puis raccord, moyenne ou somme.</td></tr>
+autre réglage du réseau), chacun avec son poids, puis raccord, moyenne ou somme. Chaque spectre est d'abord corrigé
+du mouvement de la Terre : les raies de nuits différentes tombent au même endroit.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Raies connues</strong> marquées sur le spectre (hydrogène, hélium, métaux,
 nébuleuses…) et bande de couleur sous la courbe.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Enregistrement</strong> en FITS 1D et en texte à deux colonnes.</td></tr>
