@@ -13,8 +13,9 @@ GITHUB = "https://github.com/jbandrivet/spectrobox"
 SITE = "https://jbandrivet.github.io/spectrobox"
 
 GITHUB_EKOS = "https://github.com/jbandrivet/spectro-ekos"
+GITHUB_LAB = "https://github.com/jbandrivet/spectrolab"
 MENU = (("index.html", "Accueil"), ("captures.html", "Captures d'écran"), ("installer.html", "Installer"),
-        ("ekos.html", "Module Ekos"))
+        ("ekos.html", "Module Ekos"), ("spectrolab.html", "SpectroLab"))
 LIENS = (("GotoAndrivet", "https://goto-andrivet.duckdns.org/"), ("INDI", "https://indilib.org/"),
          ("KStars et Ekos", "https://kstars.kde.org/fr/"), ("Astrometry.net", "https://astrometry.net/"),
          ("Raspberry Pi", "https://www.raspberrypi.com/"), ("Stellarium", "https://stellarium.org/fr/"))
@@ -30,6 +31,8 @@ DESCRIPTIONS = {
                       "pour Raspberry Pi et mises à jour par Internet.",
     "ekos.html": "Spectro Ekos : la spectroscopie de SpectroBox dans une fenêtre à gros boutons branchée sur "
                  "KStars et Ekos, démarrés tout seuls, avec guidage sur la fente et étalonnage du spectre.",
+    "spectrolab.html": "SpectroLab : traitement des spectres astronomiques sur PC, des poses brutes de la nuit aux "
+                       "spectres étalonnés, pour Star'Ex, eShel et les autres spectrographes.",
 }
 
 
@@ -157,6 +160,12 @@ navigateur d'une tablette ou d'un PC.</td></tr>
 <p><strong>Spectro Ekos</strong> reprend la fente, le guidage sur la fente et le spectre de SpectroBox dans une
 fenêtre à part, branchée sur Ekos, sur votre PC.</p>
 <p class="centre"><a class="bouton" href="ekos.html">Découvrir le module Ekos</a></p>
+</div>
+<div class="panneau">
+<h2>Et après la nuit ?</h2>
+<p><strong>SpectroLab</strong> traite les poses sur votre PC : offsets, noirs, plats, lampes, puis les spectres
+étalonnés, en fente longue comme à l'échelle.</p>
+<p class="centre"><a class="bouton" href="spectrolab.html">Découvrir SpectroLab</a></p>
 </div>
 <div class="panneau">
 {ATTENTION}
@@ -312,6 +321,67 @@ simulateur</strong>.</p>
 <p class="source">Le déroulé d'une soirée est dans le <a href="{GITHUB_EKOS}#readme">README sur GitHub</a>.</p>
 </div>"""
 
+LAB = f"""<div class="panneau">
+<h1>SpectroLab : traiter ses spectres</h1>
+<p>La nuit est finie, les poses sont sur le disque. <strong>SpectroLab</strong> en fait des spectres étalonnés,
+sur un PC sous Linux : on ouvre le dossier de la nuit, on vérifie le rangement, on appuie sur
+<strong>TRAITER</strong>.</p>
+<p>Il sert aux spectrographes à fente (Star'Ex, LHIRES, Alpy, LISA…) et aux spectrographes échelle (eShel).</p>
+<div class="vues">{figure("spectrolab-spectre.png", "NGC 40, nébuleuse planétaire, au Star'Ex : raies en émission")}</div>
+<p class="centre"><a class="bouton" href="{GITHUB_LAB}">Voir le code sur GitHub</a></p>
+</div>
+<div class="panneau">
+<h2>Ce qu'il fait</h2>
+<table class="fonctions">
+<tr><td class="symbole">◆</td><td><strong>Les poses rangées toutes seules</strong> dans des tuiles de couleur :
+offsets, noirs, plats, lampes, objets. Le rangement lit l'en-tête, le nom du fichier, puis l'image elle-même :
+une pose notée « Flat » qui montre des raies va avec les lampes.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Fente longue</strong> : trace de l'étoile suivie, inclinaison des raies
+corrigée, fond de ciel retiré, poses empilées avec rejet des rayons cosmiques.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Étalonnage sans lampe</strong> : sur les raies de l'hydrogène d'une étoile
+chaude de la nuit, puis les autres objets sont recalés sur les bandes de l'oxygène de l'air. Avec une lampe néon,
+l'étalonnage se fait sur la lampe.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Échelle</strong> : ordres suivis sur le tungstène, numéros d'ordre et
+étalonnage sur la lampe thorium-argon trouvés tout seuls, puis raccord des ordres en un seul spectre.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Réponse de l'instrument</strong> tirée d'une étoile de référence, et
+correction héliocentrique calculée.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Combiner</strong> : plusieurs spectres dans des cases de couleur (autre nuit,
+autre réglage du réseau), chacun avec son poids, puis raccord, moyenne ou somme.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Raies connues</strong> marquées sur le spectre (hydrogène, hélium, métaux,
+nébuleuses…) et bande de couleur sous la courbe.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Enregistrement</strong> en FITS 1D et en texte à deux colonnes.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Mises à jour par Internet</strong> : au démarrage, SpectroLab regarde s'il
+existe une version plus récente, et le bouton Mise à jour l'installe.</td></tr>
+</table>
+</div>
+<div class="panneau">
+<h2>Captures d'écran</h2>
+<p>Prises sur de vraies poses : une nuit au Star'Ex et une nuit à l'eShel. Cliquez sur une image pour
+l'agrandir.</p>
+<div class="vues">
+{figure("spectrolab-poses.png", "Les poses de la nuit rangées dans les tuiles de couleur")}
+{figure("spectrolab-etalonnage.png", "Étalonnage sur les raies de l'hydrogène de 11 Peg : 0,16 Å d'écart moyen")}
+{figure("spectrolab-echelle.png", "16 Cyg à l'eShel : 31 ordres raccordés, de 3945 à 8094 Å")}
+{figure("spectrolab-combiner.png", "Deux spectres combinés : cases rouge et verte, résultat en noir")}
+</div>
+</div>
+<div class="panneau document">
+<h2>Installer</h2>
+<div class="alerte warning">
+<p class="titre-alerte">À savoir</p>
+<p>Essayé sur de vraies poses Star'Ex et eShel. L'étalonnage sur lampe néon n'a été essayé que sur des poses
+simulées.</p>
+</div>
+<p>Il faut un PC sous Linux et un Python 3 récent (essayé avec Python 3.14).</p>
+<pre><code>git clone {GITHUB_LAB}.git
+cd spectrolab
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+venv/bin/python -I main.py</code></pre>
+<p>Pour l'avoir dans le menu des applications : <code>./installer_lanceur.sh venv/bin/python</code>.</p>
+<p class="source">Le détail du traitement est dans le <a href="{GITHUB_LAB}#readme">README sur GitHub</a>.</p>
+</div>"""
+
 ICONE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
 <rect width="64" height="64" rx="6" fill="#000033" stroke="none"/>
 <path d="M6 34 L24 30" stroke="#ffffff"/>
@@ -328,7 +398,8 @@ def main():
     (SORTIE / "statique").mkdir(parents=True, exist_ok=True)
     (SORTIE / "statique" / "icone.svg").write_text(ICONE, encoding="utf-8")
     for actif, titre, contenu in (("index.html", "Accueil", ACCUEIL), ("captures.html", "Captures d'écran", CAPTURES),
-                                  ("installer.html", "Installer", INSTALLER), ("ekos.html", "Module Ekos", EKOS)):
+                                  ("installer.html", "Installer", INSTALLER), ("ekos.html", "Module Ekos", EKOS),
+                                  ("spectrolab.html", "SpectroLab", LAB)):
         (SORTIE / actif).write_text(page(actif, titre, contenu), encoding="utf-8")
     plan = "\n".join(f"  <url><loc>{SITE}/{a}</loc></url>" for a, _ in MENU)
     (SORTIE / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n'

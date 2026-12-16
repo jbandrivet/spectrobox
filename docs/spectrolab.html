@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpectroLab · SpectroBox</title>
+<meta name="description" content="SpectroLab : traitement des spectres astronomiques sur PC, des poses brutes de la nuit aux spectres étalonnés, pour Star&#x27;Ex, eShel et les autres spectrographes.">
+<link rel="canonical" href="https://jbandrivet.github.io/spectrobox/spectrolab.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SpectroBox">
+<meta property="og:title" content="SpectroLab · SpectroBox">
+<meta property="og:description" content="SpectroLab : traitement des spectres astronomiques sur PC, des poses brutes de la nuit aux spectres étalonnés, pour Star&#x27;Ex, eShel et les autres spectrographes.">
+<meta property="og:url" content="https://jbandrivet.github.io/spectrobox/spectrolab.html">
+<meta property="og:image" content="https://jbandrivet.github.io/spectrobox/images/autoguidage-gris.png">
+<meta property="og:locale" content="fr_FR">
+<link rel="icon" href="statique/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="statique/style.css">
+</head>
+<body>
+<div class="page">
+<header class="entete">
+  <p class="scintille" aria-hidden="true"><span>★</span> <span>☆</span> <span>★</span> <span>☆</span> <span>★</span></p>
+  <p class="titre"><a href="index.html">SpectroBox</a></p>
+  <p class="sous-titre">~&nbsp;La spectroscopie astronomique sur Raspberry Pi&nbsp;~</p>
+  <marquee class="defile" scrollamount="5">★ Bienvenue sur le site de SpectroBox ! ★ Fente, guidage, spectre et dôme sur un seul écran tactile ★ Affichage tout rouge pour la nuit ★ Logiciel libre et gratuit, sous licence GPL v3 ★ Bon ciel à toutes et à tous ! ★</marquee>
+</header>
+<div class="mise-en-page">
+<aside class="menu">
+  <nav>
+<a class="bouton95" href="index.html">► Accueil</a>
+<a class="bouton95" href="captures.html">► Captures d&#x27;écran</a>
+<a class="bouton95" href="installer.html">► Installer</a>
+<a class="bouton95" href="ekos.html">► Module Ekos</a>
+<a class="bouton95 actif" href="spectrolab.html">► SpectroLab</a>
+<a class="bouton95" href="https://github.com/jbandrivet/spectrobox">► GitHub</a>
+  </nav>
+  <div class="cadre">
+    <p class="titre-cadre">Mes liens astro</p>
+    <ul>
+<li><a href="https://goto-andrivet.duckdns.org/">GotoAndrivet</a></li>
+<li><a href="https://indilib.org/">INDI</a></li>
+<li><a href="https://kstars.kde.org/fr/">KStars et Ekos</a></li>
+<li><a href="https://astrometry.net/">Astrometry.net</a></li>
+<li><a href="https://www.raspberrypi.com/">Raspberry Pi</a></li>
+<li><a href="https://stellarium.org/fr/">Stellarium</a></li>
+    </ul>
+  </div>
+  <div class="badges">
+<span class="badge"><b style="background:#000;color:#ffcc00">LINUX</b><i>inside</i></span>
+<span class="badge"><b style="background:#c51a4a;color:#fff">RASPBERRY</b><i>Pi 3 et +</i></span>
+<span class="badge"><b style="background:#306998;color:#ffd43b">PYTHON</b><i>powered</i></span>
+<span class="badge"><b style="background:#203060;color:#fff">INDI</b><i>compatible</i></span>
+<span class="badge"><b style="background:#a00;color:#fff">GPL v3</b><i>libre !</i></span>
+  </div>
+</aside>
+<main class="contenu">
+<div class="panneau">
+<h1>SpectroLab : traiter ses spectres</h1>
+<p>La nuit est finie, les poses sont sur le disque. <strong>SpectroLab</strong> en fait des spectres étalonnés,
+sur un PC sous Linux : on ouvre le dossier de la nuit, on vérifie le rangement, on appuie sur
+<strong>TRAITER</strong>.</p>
+<p>Il sert aux spectrographes à fente (Star'Ex, LHIRES, Alpy, LISA…) et aux spectrographes échelle (eShel).</p>
+<div class="vues"><figure><a href="images/spectrolab-spectre.png"><img src="images/spectrolab-spectre.png" alt="NGC 40, nébuleuse planétaire, au Star&#x27;Ex : raies en émission" loading="lazy"></a><figcaption>NGC 40, nébuleuse planétaire, au Star&#x27;Ex : raies en émission</figcaption></figure></div>
+<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectrolab">Voir le code sur GitHub</a></p>
+</div>
+<div class="panneau">
+<h2>Ce qu'il fait</h2>
+<table class="fonctions">
+<tr><td class="symbole">◆</td><td><strong>Les poses rangées toutes seules</strong> dans des tuiles de couleur :
+offsets, noirs, plats, lampes, objets. Le rangement lit l'en-tête, le nom du fichier, puis l'image elle-même :
+une pose notée « Flat » qui montre des raies va avec les lampes.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Fente longue</strong> : trace de l'étoile suivie, inclinaison des raies
+corrigée, fond de ciel retiré, poses empilées avec rejet des rayons cosmiques.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Étalonnage sans lampe</strong> : sur les raies de l'hydrogène d'une étoile
+chaude de la nuit, puis les autres objets sont recalés sur les bandes de l'oxygène de l'air. Avec une lampe néon,
+l'étalonnage se fait sur la lampe.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Échelle</strong> : ordres suivis sur le tungstène, numéros d'ordre et
+étalonnage sur la lampe thorium-argon trouvés tout seuls, puis raccord des ordres en un seul spectre.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Réponse de l'instrument</strong> tirée d'une étoile de référence, et
+correction héliocentrique calculée.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Combiner</strong> : plusieurs spectres dans des cases de couleur (autre nuit,
+autre réglage du réseau), chacun avec son poids, puis raccord, moyenne ou somme.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Raies connues</strong> marquées sur le spectre (hydrogène, hélium, métaux,
+nébuleuses…) et bande de couleur sous la courbe.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Enregistrement</strong> en FITS 1D et en texte à deux colonnes.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Mises à jour par Internet</strong> : au démarrage, SpectroLab regarde s'il
+existe une version plus récente, et le bouton Mise à jour l'installe.</td></tr>
+</table>
+</div>
+<div class="panneau">
+<h2>Captures d'écran</h2>
+<p>Prises sur de vraies poses : une nuit au Star'Ex et une nuit à l'eShel. Cliquez sur une image pour
+l'agrandir.</p>
+<div class="vues">
+<figure><a href="images/spectrolab-poses.png"><img src="images/spectrolab-poses.png" alt="Les poses de la nuit rangées dans les tuiles de couleur" loading="lazy"></a><figcaption>Les poses de la nuit rangées dans les tuiles de couleur</figcaption></figure>
+<figure><a href="images/spectrolab-etalonnage.png"><img src="images/spectrolab-etalonnage.png" alt="Étalonnage sur les raies de l&#x27;hydrogène de 11 Peg : 0,16 Å d&#x27;écart moyen" loading="lazy"></a><figcaption>Étalonnage sur les raies de l&#x27;hydrogène de 11 Peg : 0,16 Å d&#x27;écart moyen</figcaption></figure>
+<figure><a href="images/spectrolab-echelle.png"><img src="images/spectrolab-echelle.png" alt="16 Cyg à l&#x27;eShel : 31 ordres raccordés, de 3945 à 8094 Å" loading="lazy"></a><figcaption>16 Cyg à l&#x27;eShel : 31 ordres raccordés, de 3945 à 8094 Å</figcaption></figure>
+<figure><a href="images/spectrolab-combiner.png"><img src="images/spectrolab-combiner.png" alt="Deux spectres combinés : cases rouge et verte, résultat en noir" loading="lazy"></a><figcaption>Deux spectres combinés : cases rouge et verte, résultat en noir</figcaption></figure>
+</div>
+</div>
+<div class="panneau document">
+<h2>Installer</h2>
+<div class="alerte warning">
+<p class="titre-alerte">À savoir</p>
+<p>Essayé sur de vraies poses Star'Ex et eShel. L'étalonnage sur lampe néon n'a été essayé que sur des poses
+simulées.</p>
+</div>
+<p>Il faut un PC sous Linux et un Python 3 récent (essayé avec Python 3.14).</p>
+<pre><code>git clone https://github.com/jbandrivet/spectrolab.git
+cd spectrolab
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+venv/bin/python -I main.py</code></pre>
+<p>Pour l'avoir dans le menu des applications : <code>./installer_lanceur.sh venv/bin/python</code>.</p>
+<p class="source">Le détail du traitement est dans le <a href="https://github.com/jbandrivet/spectrolab#readme">README sur GitHub</a>.</p>
+</div>
+</main>
+</div>
+<hr class="arc-en-ciel">
+<footer>
+  <p>SpectroBox est un logiciel libre sous licence <a href="https://github.com/jbandrivet/spectrobox/blob/main/LICENSE">GNU GPL v3</a>
+  · code source sur <a href="https://github.com/jbandrivet/spectrobox">GitHub</a></p>
+</footer>
+</div>
+<script src="statique/etoiles.js"></script>
+</body>
+</html>
