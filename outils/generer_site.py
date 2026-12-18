@@ -14,8 +14,8 @@ SITE = "https://jbandrivet.github.io/spectrobox"
 
 GITHUB_EKOS = "https://github.com/jbandrivet/spectro-ekos"
 GITHUB_LAB = "https://github.com/jbandrivet/spectrolab"
-MENU = (("index.html", "Accueil"), ("captures.html", "Captures d'écran"), ("installer.html", "Installer"),
-        ("ekos.html", "Module Ekos"), ("spectrolab.html", "SpectroLab"))
+MENU = (("index.html", "Accueil"), ("captures.html", "Captures d'écran"), ("telecharger.html", "Télécharger"),
+        ("installer.html", "Installer"), ("ekos.html", "Module Ekos"), ("spectrolab.html", "SpectroLab"))
 LIENS = (("GotoAndrivet", "https://goto-andrivet.duckdns.org/"), ("INDI", "https://indilib.org/"),
          ("KStars et Ekos", "https://kstars.kde.org/fr/"), ("Astrometry.net", "https://astrometry.net/"),
          ("Raspberry Pi", "https://www.raspberrypi.com/"), ("Stellarium", "https://stellarium.org/fr/"))
@@ -29,6 +29,7 @@ DESCRIPTIONS = {
                      "en affichage gris ou rouge.",
     "installer.html": "Installer SpectroBox : essai sur un PC Linux, fabrication d'une carte SD complète "
                       "pour Raspberry Pi et mises à jour par Internet.",
+    "telecharger.html": "Télécharger SpectroBox, Spectro Ekos et SpectroLab en paquets .deb pour Ubuntu et Debian.",
     "ekos.html": "Spectro Ekos : la spectroscopie de SpectroBox dans une fenêtre à gros boutons branchée sur "
                  "KStars et Ekos, démarrés tout seuls, avec guidage sur la fente et étalonnage du spectre.",
     "spectrolab.html": "SpectroLab : traitement des spectres astronomiques sur PC, des poses brutes de la nuit aux "
@@ -123,7 +124,8 @@ ACCUEIL = f"""<div class="panneau">
 L'appli <strong>AstroBox</strong> s'affiche en plein écran sur l'écran tactile de la Pi. Elle pilote la monture,
 les caméras, le focuseur et le dôme par <a href="https://indilib.org/">INDI</a>.</p>
 <div class="vues">{figure("autoguidage-gris.png", "L'étoile tenue dans la fente pendant la pose")}</div>
-<p class="centre"><a class="bouton" href="installer.html">Installer SpectroBox</a>
+<p class="centre"><a class="bouton" href="telecharger.html">Télécharger les .deb</a>
+<a class="bouton" href="installer.html">Installer SpectroBox</a>
 <a class="bouton" href="{GITHUB}">Voir le code sur GitHub</a></p>
 </div>
 <div class="panneau">
@@ -261,6 +263,32 @@ Choisissez un bon mot de passe Wi-Fi.</p>
 </div>
 <p class="source">Tous les détails sont dans le <a href="{GITHUB}#readme">README sur GitHub</a>.</p>
 </div>"""
+
+def paquet(nom, depot, fichier, texte, page_detail):
+    return f"""<div class="panneau">
+<h2>{nom}</h2>
+<p>{texte}</p>
+<p class="centre"><a class="bouton" href="{depot}/releases/latest/download/{fichier}">Télécharger {nom} (.deb)</a></p>
+<pre><code>sudo apt install ./{fichier}</code></pre>
+<p class="source"><a href="{page_detail}">En savoir plus</a> · <a href="{depot}/releases">Nouveautés et anciennes versions</a></p>
+</div>"""
+
+
+TELECHARGER = f"""<div class="panneau document">
+<h1>Télécharger</h1>
+<p>Trois applis pour PC, en paquets <strong>.deb</strong>, pour Ubuntu 24.04 ou plus récent et Debian 13 ou plus
+récent. Les boutons donnent toujours la dernière version.</p>
+<p>Pour installer : télécharger le fichier, ouvrir un terminal dans le dossier du téléchargement et taper la
+commande indiquée. L'appli est ensuite dans le menu des applications. Plus tard, son bouton <strong>Mise à
+jour</strong> installe les nouvelles versions.</p>
+</div>
+{paquet("Spectro Ekos", GITHUB_EKOS, "spectro-ekos_all.deb",
+        "Fente, guidage sur la fente et spectres, dans une fenêtre branchée sur KStars et Ekos.", "ekos.html")}
+{paquet("SpectroLab", GITHUB_LAB, "spectrolab_all.deb",
+        "Traitement des poses de la nuit, jusqu'aux spectres étalonnés.", "spectrolab.html")}
+{paquet("SpectroBox", GITHUB, "spectrobox_all.deb",
+        "L'appli du boîtier, pour l'essayer ou s'en servir sur un PC. Pour le Raspberry Pi, il faut préparer la "
+        "carte SD.", "installer.html")}"""
 
 EKOS = f"""<div class="panneau">
 <h1>Module Ekos : Spectro Ekos</h1>
@@ -421,6 +449,7 @@ def main():
     (SORTIE / "statique").mkdir(parents=True, exist_ok=True)
     (SORTIE / "statique" / "icone.svg").write_text(ICONE, encoding="utf-8")
     for actif, titre, contenu in (("index.html", "Accueil", ACCUEIL), ("captures.html", "Captures d'écran", CAPTURES),
+                                  ("telecharger.html", "Télécharger", TELECHARGER),
                                   ("installer.html", "Installer", INSTALLER), ("ekos.html", "Module Ekos", EKOS),
                                   ("spectrolab.html", "SpectroLab", LAB)):
         (SORTIE / actif).write_text(page(actif, titre, contenu), encoding="utf-8")
