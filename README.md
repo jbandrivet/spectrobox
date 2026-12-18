@@ -35,6 +35,19 @@ Un boîtier de spectroscopie astronomique sur Raspberry Pi. L'appli **AstroBox**
 
 ## Essayer sur un PC
 
+Sur Ubuntu 24.04 ou plus récent, Debian 13 ou plus récent : télécharger
+**[spectrobox_all.deb](https://github.com/jbandrivet/spectrobox/releases/latest/download/spectrobox_all.deb)**,
+puis, dans le dossier du téléchargement :
+
+```bash
+sudo apt install ./spectrobox_all.deb
+```
+
+SpectroBox est alors dans le menu des applications, et le bouton **Mise à jour** installe les versions suivantes.
+Le .deb est fait pour un PC : sur le Raspberry Pi, on prépare la [carte SD](#fabriquer-la-carte-sd).
+
+### Sans le .deb
+
 Il faut un Python 3 récent (essayé avec Python 3.13 et 3.14).
 
 ```bash
@@ -122,6 +135,7 @@ Comptez environ une heure de préparation, puis l'écriture de la carte. Le scri
 | `zwo_native.py` | accès direct aux caméras ZWO (pas encore branché sur l'interface) |
 | `mise_a_jour.py` | mise à jour par Internet depuis les versions publiées sur GitHub |
 | `VERSION` | numéro de la version |
+| `paquet/` | fabrication du .deb pour PC (programme en Rust) |
 | `build_and_flash_spectrobox.sh` | fabrication de la carte SD |
 | `test_spectrolab.py`, `test_dome_integration.py` | essais automatiques |
 
@@ -136,10 +150,11 @@ QT_QPA_PLATFORM=offscreen venv/bin/python -m unittest test_spectrolab
 Les SpectroBox ne reçoivent que les versions publiées (pas chaque modification du code) :
 
 1. mettre le nouveau numéro dans `VERSION` (par exemple `1.2.0`) et l'envoyer sur GitHub ;
-2. publier la version avec la même étiquette précédée de `v`, et les nouveautés en quelques lignes :
+2. fabriquer le .deb et publier la version avec lui, la même étiquette précédée de `v`, et les nouveautés en quelques lignes :
 
 ```bash
-gh release create v1.2.0 --title "SpectroBox 1.2.0" --notes "- ce qui change, en mots simples"
+mkdir -p dist && rustc -O paquet/faire_deb.rs -o dist/faire_deb && dist/faire_deb
+gh release create v1.2.0 dist/*.deb --title "SpectroBox 1.2.0" --notes "- ce qui change, en mots simples"
 ```
 
 Une SpectroBox refuse une version dont le fichier `VERSION` ne correspond pas à l'étiquette.

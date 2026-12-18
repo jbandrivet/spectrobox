@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SpectroBox
+Comment=Spectroscopie astronomique : monture, fente, guidage, spectre
+Exec=spectrobox
+Icon=spectrobox
+Terminal=false
+Categories=Education;Science;Astronomy;
+StartupWMClass=spectrobox

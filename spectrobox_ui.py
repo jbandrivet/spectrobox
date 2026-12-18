@@ -3494,8 +3494,11 @@ class SpectroBox(QMainWindow):
                  f"Nouvelle version : {self._maj_tag.lstrip('vV')}\n\n")
         if notes:
             texte += f"Nouveautés :\n{notes}\n\n"
-        texte += ("Installer maintenant ? SpectroBox redémarrera tout seul.\n"
-                  "Si la nouvelle version ne démarre pas, l'ancienne sera remise automatiquement.")
+        texte += "Installer maintenant ? SpectroBox redémarrera tout seul.\n"
+        if mise_a_jour.paquet_deb():
+            texte += "Le mot de passe de l'ordinateur sera demandé."
+        else:
+            texte += "Si la nouvelle version ne démarre pas, l'ancienne sera remise automatiquement."
         rep = QMessageBox.question(self, "Mise à jour", texte,
                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if rep == QMessageBox.StandardButton.Yes:

@@ -1,0 +1,13 @@
+# Ce que faire_deb.rs met dans le paquet de SpectroBox (pour un PC ; la Pi garde sa carte SD)
+Paquet: spectrobox
+Icone: docs/statique/icone.svg
+Fichiers: main.py spectrobox_core.py spectrobox_ui.py mise_a_jour.py zwo_native.py catalogue.json VERSION
+Depends: python3 (>= 3.11), python3-pyqt6, python3-pyqtgraph, python3-numpy, python3-scipy, python3-astropy, qt6-svg-plugins | libqt6svg6, python3-astroquery, python3-skimage, python3-opencv, python3-matplotlib, python3-requests, ca-certificates, curl, pkexec | policykit-1, polkitd | policykit-1
+Recommends: indi-bin
+Suggests: astrometry.net
+# twirl (reconnaissance du champ) n'existe pas en paquet Debian
+Embarquer: twirl https://files.pythonhosted.org/packages/py3/t/twirl/twirl-0.6.0-py3-none-any.whl 031bb49456dcba32892b790c33dae2a5d072d2b97e9f3c587c372486dcb1bc9b
+Description: Spectroscopie astronomique : monture, fente, guidage, spectre
+ Pilote le télescope, les caméras, le focuseur et le dôme par INDI : mise de
+ l'étoile sur la fente, guidage, poses et étalonnage du spectre. Un mode
+ simulation permet d'essayer sans matériel.

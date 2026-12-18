@@ -130,6 +130,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
+    app.setDesktopFileName("spectrobox")
     # Thème global : Windows 95, en gris (Blanc) ou en rouge (vision nocturne)
     apply_win95_base(app)
     _traductions = installer_traduction(app)  # noqa: F841 (gardées en vie)

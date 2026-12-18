@@ -61,7 +61,8 @@ sur un PC sous Linux : on ouvre le dossier de la nuit, on vérifie le rangement,
 <strong>TRAITER</strong>.</p>
 <p>Il sert aux spectrographes à fente (Star'Ex, LHIRES, Alpy, LISA…) et aux spectrographes échelle (eShel).</p>
 <div class="vues"><figure><a href="images/spectrolab-spectre.png"><img src="images/spectrolab-spectre.png" alt="NGC 40, nébuleuse planétaire, au Star&#x27;Ex : raies en émission" loading="lazy"></a><figcaption>NGC 40, nébuleuse planétaire, au Star&#x27;Ex : raies en émission</figcaption></figure></div>
-<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectrolab">Voir le code sur GitHub</a></p>
+<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectrolab/releases/latest/download/spectrolab_all.deb">Télécharger (.deb)</a>
+<a class="bouton" href="https://github.com/jbandrivet/spectrolab">Voir le code sur GitHub</a></p>
 </div>
 <div class="panneau">
 <h2>Ce qu'il fait</h2>
@@ -106,6 +107,12 @@ l'agrandir.</p>
 <p>Essayé sur de vraies poses Star'Ex et eShel. L'étalonnage sur lampe néon n'a été essayé que sur des poses
 simulées.</p>
 </div>
+<p>Sur Ubuntu 24.04 ou plus récent, Debian 13 ou plus récent, téléchargez le paquet :</p>
+<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectrolab/releases/latest/download/spectrolab_all.deb">Télécharger SpectroLab (.deb)</a></p>
+<p>puis, dans le dossier du téléchargement :</p>
+<pre><code>sudo apt install ./spectrolab_all.deb</code></pre>
+<p>SpectroLab est alors dans le menu des applications.</p>
+<h3>Sans le .deb</h3>
 <p>Il faut un PC sous Linux et un Python 3 récent (essayé avec Python 3.14).</p>
 <pre><code>git clone https://github.com/jbandrivet/spectrolab.git
 cd spectrolab

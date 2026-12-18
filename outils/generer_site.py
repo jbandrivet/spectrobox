@@ -197,6 +197,12 @@ INSTALLER = f"""<div class="panneau document">
 <h1>Installer SpectroBox</h1>
 {ATTENTION}
 <h2>Essayer sur un PC Linux</h2>
+<p>Sur Ubuntu 24.04 ou plus récent, Debian 13 ou plus récent, téléchargez le paquet :</p>
+<p class="centre"><a class="bouton" href="{GITHUB}/releases/latest/download/spectrobox_all.deb">Télécharger SpectroBox (.deb)</a></p>
+<p>puis, dans le dossier du téléchargement :</p>
+<pre><code>sudo apt install ./spectrobox_all.deb</code></pre>
+<p>SpectroBox est alors dans le menu des applications.</p>
+<h3>Sans le .deb</h3>
 <p>Il faut un Python 3 récent (essayé avec Python 3.13 et 3.14).</p>
 <pre><code>git clone {GITHUB}.git
 cd spectrobox
@@ -265,7 +271,8 @@ Ekos et Spectro Ekos se partagent la même monture et les mêmes caméras.</p>
 puis se connecte. Les boutons sont gros, comme sur l'écran tactile de SpectroBox : on s'en sert au doigt,
 avec des gants, la nuit.</p>
 <div class="vues">{figure("ekos-guidage.png", "L'étoile tenue sur la fente, avec l'écart au fil du temps")}</div>
-<p class="centre"><a class="bouton" href="{GITHUB_EKOS}">Voir le code sur GitHub</a></p>
+<p class="centre"><a class="bouton" href="{GITHUB_EKOS}/releases/latest/download/spectro-ekos_all.deb">Télécharger (.deb)</a>
+<a class="bouton" href="{GITHUB_EKOS}">Voir le code sur GitHub</a></p>
 </div>
 <div class="panneau">
 <h2>Ce qu'il fait</h2>
@@ -308,6 +315,12 @@ essayer sans matériel, sans toucher à Ekos.</td></tr>
 <p>Spectro Ekos a été essayé avec son simulateur et branché sur une vraie monture, mais pas encore sous le ciel
 avec de vraies caméras.</p>
 </div>
+<p>Sur Ubuntu 24.04 ou plus récent, Debian 13 ou plus récent, téléchargez le paquet :</p>
+<p class="centre"><a class="bouton" href="{GITHUB_EKOS}/releases/latest/download/spectro-ekos_all.deb">Télécharger Spectro Ekos (.deb)</a></p>
+<p>puis, dans le dossier du téléchargement :</p>
+<pre><code>sudo apt install ./spectro-ekos_all.deb</code></pre>
+<p>Spectro Ekos est alors dans le menu des applications.</p>
+<h3>Sans le .deb</h3>
 <p>Il faut un PC sous Linux et un Python 3 récent (essayé avec Python 3.14). KStars, Ekos et INDI sont installés
 par Spectro Ekos s'ils manquent : dépôt INDI sur Ubuntu, sinon paquets de la distribution, sinon Flatpak.</p>
 <pre><code>git clone {GITHUB_EKOS}.git
@@ -328,7 +341,8 @@ sur un PC sous Linux : on ouvre le dossier de la nuit, on vérifie le rangement,
 <strong>TRAITER</strong>.</p>
 <p>Il sert aux spectrographes à fente (Star'Ex, LHIRES, Alpy, LISA…) et aux spectrographes échelle (eShel).</p>
 <div class="vues">{figure("spectrolab-spectre.png", "NGC 40, nébuleuse planétaire, au Star'Ex : raies en émission")}</div>
-<p class="centre"><a class="bouton" href="{GITHUB_LAB}">Voir le code sur GitHub</a></p>
+<p class="centre"><a class="bouton" href="{GITHUB_LAB}/releases/latest/download/spectrolab_all.deb">Télécharger (.deb)</a>
+<a class="bouton" href="{GITHUB_LAB}">Voir le code sur GitHub</a></p>
 </div>
 <div class="panneau">
 <h2>Ce qu'il fait</h2>
@@ -373,6 +387,12 @@ l'agrandir.</p>
 <p>Essayé sur de vraies poses Star'Ex et eShel. L'étalonnage sur lampe néon n'a été essayé que sur des poses
 simulées.</p>
 </div>
+<p>Sur Ubuntu 24.04 ou plus récent, Debian 13 ou plus récent, téléchargez le paquet :</p>
+<p class="centre"><a class="bouton" href="{GITHUB_LAB}/releases/latest/download/spectrolab_all.deb">Télécharger SpectroLab (.deb)</a></p>
+<p>puis, dans le dossier du téléchargement :</p>
+<pre><code>sudo apt install ./spectrolab_all.deb</code></pre>
+<p>SpectroLab est alors dans le menu des applications.</p>
+<h3>Sans le .deb</h3>
 <p>Il faut un PC sous Linux et un Python 3 récent (essayé avec Python 3.14).</p>
 <pre><code>git clone {GITHUB_LAB}.git
 cd spectrolab

@@ -2,7 +2,9 @@
 
 Rien ici ne dépend de Qt : l'interface appelle ces fonctions depuis un fil d'exécution à part.
 
-Déroulé d'une installation :
+Appli installée sur un PC par son .deb : le .deb de la version est téléchargé et installé (pkexec).
+
+Déroulé d'une installation sur la SpectroBox :
   1. téléchargement de l'archive de la version (zip de GitHub) ;
   2. contrôle : fichiers présents, Python qui se compile, catalogue lisible, modules qui se chargent ;
   3. copie de la version en place dans .version_precedente/ ;
@@ -41,6 +43,9 @@ _NOM_SUR = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 DOSSIER_PRECEDENTE = ".version_precedente"
 DRAPEAU = ".maj_a_verifier"
 AGENT = "SpectroBox-mise-a-jour"
+# Posé par le paquet .deb (paquet/faire_deb.rs), avec la commande qui installe le .deb suivant
+MARQUE_DEB = ".paquet_deb"
+COMMANDE_DEB = "/usr/libexec/spectrobox/auto-maj"
 
 
 class ErreurMaj(Exception):
@@ -85,6 +90,25 @@ def plus_recente(distante: str, locale: str) -> bool:
 def copie_git(dossier: Optional[Path] = None) -> bool:
     """Un dossier cloné avec git se met à jour par « git pull », pas par ce module."""
     return (Path(dossier or dossier_appli()) / ".git").exists()
+
+
+def paquet_deb(dossier: Optional[Path] = None) -> bool:
+    """Appli installée par son .deb (dans /usr/share) : elle se met à jour par le .deb suivant."""
+    return (Path(dossier or dossier_appli()) / MARQUE_DEB).exists()
+
+
+def _installer_deb(version: str) -> None:
+    """Télécharge et installe le .deb de cette version (commande du paquet, mot de passe demandé par pkexec)."""
+    try:
+        r = subprocess.run(["pkexec", COMMANDE_DEB, version], capture_output=True, text=True, timeout=900)
+    except FileNotFoundError:
+        raise ErreurMaj("La commande pkexec manque sur cette machine.")
+    except subprocess.TimeoutExpired:
+        raise ErreurMaj("L'installation n'a pas répondu en 15 minutes.")
+    if r.returncode in (126, 127):
+        raise ErreurMaj("Mot de passe refusé ou demande annulée.")
+    if r.returncode != 0:
+        raise ErreurMaj(r.stderr.strip()[-400:] or "Installation impossible.")
 
 
 def _ouvrir(url: str, delai: float):
@@ -187,6 +211,11 @@ def installer(tag: str, dossier: Optional[Path] = None, progres: Optional[Callab
     if copie_git(dossier):
         raise ErreurMaj("Ce dossier est une copie git : mettez-le à jour avec « git pull ».")
     version = tag.lstrip("vV")
+    if paquet_deb(dossier):
+        if etape:
+            etape("installation")
+        _installer_deb(version)
+        return version
     try:
         contenu = _telecharger(url or ARCHIVE.format(tag=tag), progres, delai)
     except OSError as e:
@@ -301,7 +330,7 @@ def regle_sudo(utilisateur: str) -> str:
 
 def linux_gerable() -> bool:
     """Les mises à jour de Linux ne se font que sur la SpectroBox (Raspberry Pi), pas sur un PC."""
-    if copie_git():
+    if copie_git() or paquet_deb():
         return False
     try:
         modele = Path("/proc/device-tree/model").read_text(errors="ignore")

@@ -5,3 +5,4 @@ __pycache__/
 build_spectrobox_os.sh
 setup_spectrobox_network.sh
 astrobox.service
+dist/

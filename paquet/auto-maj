@@ -1,0 +1,37 @@
+#!/bin/sh
+# Met SpectroBox à jour depuis sa page GitHub. Lancé par pkexec (bouton « Mise à jour »).
+# Il n'accepte qu'un numéro de version : l'adresse est fixe, et seul un paquet
+# spectrobox de cette version, plus récent que celui installé, est installé.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PAQUET=spectrobox
+
+refuser() { echo "$1" >&2; exit 1; }
+
+V=${1:-}
+case "$V" in
+    ''|.*|*[!0-9.]*) refuser "Numéro de version refusé." ;;
+esac
+INSTALLEE=$(dpkg-query -W -f='${Version}' "$PAQUET" 2>/dev/null || true)
+if [ -n "$INSTALLEE" ] && ! dpkg --compare-versions "$V" gt "$INSTALLEE"; then
+    echo "Déjà à jour ($INSTALLEE)."
+    exit 0
+fi
+
+FICHIER="${PAQUET}_${V}_all.deb"
+DOSSIER=$(mktemp -d "/var/cache/$PAQUET.XXXXXX")
+trap 'rm -rf "$DOSSIER"' EXIT
+DEB="$DOSSIER/$FICHIER"
+
+curl -fsSL -m 300 --proto =https --proto-redir =https -o "$DEB" \
+    "https://github.com/jbandrivet/$PAQUET/releases/download/v$V/$FICHIER" \
+    || refuser "Téléchargement impossible."
+[ "$(dpkg-deb -f "$DEB" Package)" = "$PAQUET" ] && [ "$(dpkg-deb -f "$DEB" Version)" = "$V" ] \
+    || refuser "Paquet téléchargé refusé."
+
+# apt lit le fichier sans être root.
+chmod 755 "$DOSSIER"
+chmod 644 "$DEB"
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=120 "$DEB" >"$DOSSIER/journal" 2>&1 \
+    || { tail -n 3 "$DOSSIER/journal" >&2; refuser "Installation impossible."; }
+echo "Version $V installée."

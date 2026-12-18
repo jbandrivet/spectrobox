@@ -63,7 +63,8 @@ Ekos et Spectro Ekos se partagent la même monture et les mêmes caméras.</p>
 puis se connecte. Les boutons sont gros, comme sur l'écran tactile de SpectroBox : on s'en sert au doigt,
 avec des gants, la nuit.</p>
 <div class="vues"><figure><a href="images/ekos-guidage.png"><img src="images/ekos-guidage.png" alt="L&#x27;étoile tenue sur la fente, avec l&#x27;écart au fil du temps" loading="lazy"></a><figcaption>L&#x27;étoile tenue sur la fente, avec l&#x27;écart au fil du temps</figcaption></figure></div>
-<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectro-ekos">Voir le code sur GitHub</a></p>
+<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectro-ekos/releases/latest/download/spectro-ekos_all.deb">Télécharger (.deb)</a>
+<a class="bouton" href="https://github.com/jbandrivet/spectro-ekos">Voir le code sur GitHub</a></p>
 </div>
 <div class="panneau">
 <h2>Ce qu'il fait</h2>
@@ -106,6 +107,12 @@ essayer sans matériel, sans toucher à Ekos.</td></tr>
 <p>Spectro Ekos a été essayé avec son simulateur et branché sur une vraie monture, mais pas encore sous le ciel
 avec de vraies caméras.</p>
 </div>
+<p>Sur Ubuntu 24.04 ou plus récent, Debian 13 ou plus récent, téléchargez le paquet :</p>
+<p class="centre"><a class="bouton" href="https://github.com/jbandrivet/spectro-ekos/releases/latest/download/spectro-ekos_all.deb">Télécharger Spectro Ekos (.deb)</a></p>
+<p>puis, dans le dossier du téléchargement :</p>
+<pre><code>sudo apt install ./spectro-ekos_all.deb</code></pre>
+<p>Spectro Ekos est alors dans le menu des applications.</p>
+<h3>Sans le .deb</h3>
 <p>Il faut un PC sous Linux et un Python 3 récent (essayé avec Python 3.14). KStars, Ekos et INDI sont installés
 par Spectro Ekos s'ils manquent : dépôt INDI sur Ubuntu, sinon paquets de la distribution, sinon Flatpak.</p>
 <pre><code>git clone https://github.com/jbandrivet/spectro-ekos.git
