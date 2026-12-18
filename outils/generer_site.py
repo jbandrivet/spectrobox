@@ -165,7 +165,7 @@ fenêtre à part, branchée sur Ekos, sur votre PC.</p>
 </div>
 <div class="panneau">
 <h2>Et après la nuit ?</h2>
-<p><strong>SpectroLab</strong> traite les poses sur votre PC : offsets, noirs, plats, lampes, puis les spectres
+<p><strong>SpectroLab</strong> traite les poses sur votre PC : offsets, noirs, flats, lampes, puis les spectres
 étalonnés, en fente longue comme à l'échelle.</p>
 <p class="centre"><a class="bouton" href="spectrolab.html">Découvrir SpectroLab</a></p>
 </div>
@@ -378,7 +378,7 @@ sur un PC sous Linux : on ouvre le dossier de la nuit, on vérifie le rangement,
 <h2>Ce qu'il fait</h2>
 <table class="fonctions">
 <tr><td class="symbole">◆</td><td><strong>Les poses rangées toutes seules</strong> dans des tuiles de couleur :
-offsets, noirs, plats, lampes, objets. Le rangement lit l'en-tête, le nom du fichier, puis l'image elle-même :
+offsets, noirs, flats, lampes, objets. Le rangement lit l'en-tête, le nom du fichier, puis l'image elle-même :
 une pose notée « Flat » qui montre des raies va avec les lampes.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Fente longue</strong> : trace de l'étoile suivie, inclinaison des raies
 corrigée, fond de ciel retiré, poses empilées avec rejet des rayons cosmiques.</td></tr>
