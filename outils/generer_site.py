@@ -297,6 +297,8 @@ fente, image empilée, extraction.</td></tr>
 (hydrogène, néon…), puis enregistrement en .dat et en FITS.</td></tr>
 <tr><td class="symbole">◆</td><td><strong>Un simulateur</strong> : une fausse monture et deux fausses caméras pour
 essayer sans matériel, sans toucher à Ekos.</td></tr>
+<tr><td class="symbole">◆</td><td><strong>Mises à jour par Internet</strong> : au démarrage, Spectro Ekos regarde s'il
+existe une version plus récente, et le bouton Mise à jour l'installe.</td></tr>
 </table>
 </div>
 <div class="panneau">
